@@ -1,47 +1,75 @@
-# Perl Finc Insurance Brokerage Management System
+# React + TypeScript + Vite
 
-A three-week MVP project for Perl Finc Solutions, delivered by Pencraft Solutions.
+This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
-## Project baseline
+Currently, two official plugins are available:
 
-- **Client:** Perl Finc Solutions
-- **Project lead:** Charles Kyalo Mulinga (Pencraft Solutions)
-- **Integration lead:** Jessy
-- **Contract value:** KES 60,000
-- **Deposit received:** KES 40,000
-- **Outstanding balance:** KES 20,000
-- **Delivery target:** 15 working days, subject to timely client inputs, credentials, provider approvals and UAT feedback.
+- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
+- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
 
-## MVP scope
+## React Compiler
 
-The MVP supports brokerage operations: client records, insurance products/categories, insurer directory, quotation capture and comparison, quotation sharing, payment tracking, policy records and documents, renewal reminders, reports, and role-based access.
+The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
 
-Manual quotation entry is the required fallback where an insurer API is unavailable. Any third-party integration is conditional on technical documentation, sandbox/production access, client authorisation and provider approval.
+## Expanding the ESLint configuration
 
-## Proposed technology
+If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
 
-- Frontend: React, Vite, TypeScript, Tailwind CSS
-- Backend and data: Supabase, PostgreSQL, Supabase Auth, Row Level Security and private Storage
-- Integrations: Safaricom Daraja (subject to access), email provider, insurer APIs (where available)
-- Source control and delivery: GitHub, pull requests and GitHub Actions
+```js
+export default defineConfig([
+  globalIgnores(['dist']),
+  {
+    files: ['**/*.{ts,tsx}'],
+    extends: [
+      // Other configs...
 
-## Working agreements
+      // Remove tseslint.configs.recommended and replace with this
+      tseslint.configs.recommendedTypeChecked,
+      // Alternatively, use this for stricter rules
+      tseslint.configs.strictTypeChecked,
+      // Optionally, add this for stylistic rules
+      tseslint.configs.stylisticTypeChecked,
 
-1. Keep the repository private.
-2. Work on short-lived feature branches; do not commit directly to `main` for feature work.
-3. Use pull requests and review before merging.
-4. Never commit API keys, passwords, service-role keys, client personal data or production credentials.
-5. Keep integration secrets server-side (for example, Supabase Edge Functions or another secured backend).
-6. Record requirements, decisions, blockers and scope changes in GitHub Issues.
-7. Demonstrate working functionality at each milestone; mark a feature complete only after its acceptance checks pass.
+      // Other configs...
+    ],
+    languageOptions: {
+      parserOptions: {
+        project: ['./tsconfig.node.json', './tsconfig.app.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
+      // other options...
+    },
+  },
+])
 
-## Project documents
+```
 
-- [Project initiation and milestone plan](docs/PROJECT_PLAN.md)
-- [System Requirements Specification](docs/SRS.md)
-- [Integration readiness checklist](docs/INTEGRATION_READINESS.md)
-- [Environment setup](docs/DEVELOPMENT_SETUP.md)
+You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
 
-## Current status
+```js
+// eslint.config.js
+import reactX from 'eslint-plugin-react-x'
+import reactDom from 'eslint-plugin-react-dom'
 
-**Milestone 1 — Project initiation and technical foundation.** Repository created. Supabase provisioning, collaborator access, client sample documents and integration discovery must be verified separately before being marked complete.
+export default defineConfig([
+  globalIgnores(['dist']),
+  {
+    files: ['**/*.{ts,tsx}'],
+    extends: [
+      // Other configs...
+      // Enable lint rules for React
+      reactX.configs['recommended-typescript'],
+      // Enable lint rules for React DOM
+      reactDom.configs.recommended,
+    ],
+    languageOptions: {
+      parserOptions: {
+        project: ['./tsconfig.node.json', './tsconfig.app.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
+      // other options...
+    },
+  },
+])
+
+```
