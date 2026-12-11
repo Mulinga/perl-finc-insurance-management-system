@@ -12,7 +12,7 @@ type Client = {
 type Quote = {
   id: string; quotation_number: string; status: string; quotation_date: string;
   valid_until: string | null; quoted_total: number; currency: string;
-  clients?: { first_name: string | null; last_name: string | null; company_name: string | null } | null;
+  clients?: { first_name: string | null; last_name: string | null; company_name: string | null } | { first_name: string | null; last_name: string | null; company_name: string | null }[] | null;
 };
 type Metric = { clients: number; quotations: number; activePolicies: number; pendingPayments: number };
 
@@ -122,7 +122,7 @@ function App() {
   if (!profile.is_active) return <main className="center-screen"><section className="login-panel"><h2>Account disabled</h2><p className="muted">Please contact your administrator.</p><button className="btn primary" onClick={logout}>Sign out</button></section></main>;
 
   const title = section === 'Overview' ? 'Good to see you' : section;
-  const clientName = (row: any) => row?.clients?.company_name || [row?.clients?.first_name,row?.clients?.last_name].filter(Boolean).join(' ') || '—';
+  const clientName = (row: any) => { const client = Array.isArray(row?.clients) ? row.clients[0] : row?.clients; return client?.company_name || [client?.first_name,client?.last_name].filter(Boolean).join(' ') || '—'; };
   const badge = (value: string) => <span className={'status status-' + value.toLowerCase().replaceAll('_','-')}>{value.replaceAll('_',' ')}</span>;
 
   return <div className="app-shell">
