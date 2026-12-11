@@ -41,6 +41,14 @@ function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [forgotMode, setForgotMode] = useState(false);
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [recoveryMessage, setRecoveryMessage] = useState('');
+  const [recoveryError, setRecoveryError] = useState('');
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
 
   async function loadData() {
     if (!user || !profile?.is_active) return;
@@ -68,12 +76,46 @@ function App() {
 
   useEffect(() => { void loadData(); }, [user?.id, profile?.is_active]);
 
+  useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryMode(true);
+        setForgotMode(false);
+        setRecoveryError('');
+        setRecoveryMessage('');
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
   async function handleLogin(e: FormEvent) {
     e.preventDefault(); setLoginError('');
     try { await signIn(email.trim(), password); setPassword(''); }
-    catch { setLoginError('Sign-in failed. Check your email and password.'); }
+    catch (err) { setLoginError(err instanceof Error ? err.message : 'Sign-in failed. Check your email and password.'); }
   }
   async function logout() { await signOut(); setSection('Overview'); }
+
+  async function requestPasswordReset(e: FormEvent) {
+    e.preventDefault(); setRecoveryBusy(true); setRecoveryError(''); setRecoveryMessage('');
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(recoveryEmail.trim(), { redirectTo: window.location.origin });
+    setRecoveryBusy(false);
+    if (resetError) setRecoveryError(resetError.message);
+    else setRecoveryMessage('If an account exists for that address, a password reset link has been sent. Please check your inbox.');
+  }
+
+  async function saveNewPassword(e: FormEvent) {
+    e.preventDefault(); setRecoveryError(''); setRecoveryMessage('');
+    if (newPassword.length < 8) { setRecoveryError('Use at least 8 characters.'); return; }
+    if (newPassword !== confirmPassword) { setRecoveryError('The passwords do not match.'); return; }
+    setRecoveryBusy(true);
+    const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
+    setRecoveryBusy(false);
+    if (updateError) { setRecoveryError(updateError.message); return; }
+    setNewPassword(''); setConfirmPassword('');
+    setRecoveryMessage('Password updated successfully. You can now sign in with your new password.');
+    await supabase.auth.signOut();
+    setRecoveryMode(false); setForgotMode(false);
+  }
 
   async function addClient(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setSaving(true); setNotice('');
@@ -117,7 +159,9 @@ function App() {
 
   const recentQuotes = useMemo(() => quotes.slice(0, 5), [quotes]);
   if (loading) return <main className="center-screen"><div className="loader" />Loading Perl Finc workspace…</main>;
-  if (!user) return <main className="login-shell"><section className="login-panel"><img className="login-logo" src="/assets/images/perl-finc-logo.png" alt="Perl Finc" /><p className="eyebrow">INSURANCE BROKERAGE MANAGEMENT</p><h1>Welcome back</h1><p className="muted">Sign in to manage clients, quotations and policy servicing.</p><form onSubmit={handleLogin} className="stack"><label>Email address<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="name@perlfincsolutions.co.ke" /></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="Your password" /></label>{(loginError || error) && <p className="alert error">{loginError || error}</p>}<button className="btn primary full">Sign in</button></form><p className="tiny muted">Secure access for authorised Perl Finc personnel.</p></section></main>;
+  if (recoveryMode) return <main className="login-shell"><section className="login-panel"><img className="login-logo" src="/assets/images/perl-finc-logo.png" alt="Perl Finc"/><h1>Set a new password</h1><p className="muted">Choose a secure password for your account.</p><form className="stack" onSubmit={saveNewPassword}><label>New password<input type="password" minLength={8} autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/></label><label>Confirm password<input type="password" minLength={8} autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} required/></label>{recoveryError&&<p className="alert error">{recoveryError}</p>}<button className="btn primary full" disabled={recoveryBusy}>{recoveryBusy?'Updating…':'Update password'}</button></form></section></main>;
+  if (forgotMode) return <main className="login-shell"><section className="login-panel"><img className="login-logo" src="/assets/images/perl-finc-logo.png" alt="Perl Finc"/><h1>Reset your password</h1><p className="muted">Enter your account email and we will send a secure reset link.</p><form className="stack" onSubmit={requestPasswordReset}><label>Email address<input type="email" autoComplete="email" value={recoveryEmail} onChange={e=>setRecoveryEmail(e.target.value)} required placeholder="name@perlfincsolutions.co.ke"/></label>{recoveryError&&<p className="alert error">{recoveryError}</p>}{recoveryMessage&&<p className="alert success">{recoveryMessage}</p>}<button className="btn primary full" disabled={recoveryBusy}>{recoveryBusy?'Sending…':'Send reset link'}</button></form><button type="button" className="text-btn" onClick={()=>setForgotMode(false)}>Back to sign in</button></section></main>;
+  if (!user) return <main className="login-shell"><section className="login-panel"><img className="login-logo" src="/assets/images/perl-finc-logo.png" alt="Perl Finc" /><p className="eyebrow">INSURANCE BROKERAGE MANAGEMENT</p><h1>Welcome back</h1><p className="muted">Sign in to manage clients, quotations and policy servicing.</p><form onSubmit={handleLogin} className="stack"><label>Email address<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="name@perlfincsolutions.co.ke" /></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="Your password" /></label><button type="button" className="text-btn" onClick={()=>{setRecoveryEmail(email);setForgotMode(true);setRecoveryError("");setRecoveryMessage("");}}>Forgot password?</button>{(loginError || error) && <p className="alert error">{loginError || error}</p>}<button className="btn primary full">Sign in</button></form><p className="tiny muted">Secure access for authorised Perl Finc personnel.</p></section></main>;
   if (!profile) return <main className="center-screen"><section className="login-panel"><h2>Profile unavailable</h2><p className="muted">Your account is authenticated but its staff profile could not be loaded.</p><button className="btn primary" onClick={logout}>Sign out</button></section></main>;
   if (!profile.is_active) return <main className="center-screen"><section className="login-panel"><h2>Account disabled</h2><p className="muted">Please contact your administrator.</p><button className="btn primary" onClick={logout}>Sign out</button></section></main>;
 
