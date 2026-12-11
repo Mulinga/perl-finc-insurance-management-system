@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from './context/AuthContext';
 import { supabase } from './lib/supabase';
 import './App.css';
@@ -41,6 +41,7 @@ function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+
   const [forgotMode, setForgotMode] = useState(false);
   const [recoveryMode, setRecoveryMode] = useState(false);
   const [recoveryEmail, setRecoveryEmail] = useState('');
@@ -94,6 +95,9 @@ function App() {
     catch (err) { setLoginError(err instanceof Error ? err.message : 'Sign-in failed. Check your email and password.'); }
   }
   async function logout() { await signOut(); setSection('Overview'); }
+
+  const recentQuotes = useMemo(() => quotes.slice(0, 5), [quotes]);
+
 
   async function requestPasswordReset(e: FormEvent) {
     e.preventDefault(); setRecoveryBusy(true); setRecoveryError(''); setRecoveryMessage('');
@@ -157,7 +161,6 @@ function App() {
     setShowQuoteForm(false); await loadData();
   }
 
-  const recentQuotes = useMemo(() => quotes.slice(0, 5), [quotes]);
   if (loading) return <main className="center-screen"><div className="loader" />Loading Perl Finc workspace…</main>;
   if (recoveryMode) return <main className="login-shell"><section className="login-panel"><img className="login-logo" src="/assets/images/perl-finc-logo.png" alt="Perl Finc"/><h1>Set a new password</h1><p className="muted">Choose a secure password for your account.</p><form className="stack" onSubmit={saveNewPassword}><label>New password<input type="password" minLength={8} autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/></label><label>Confirm password<input type="password" minLength={8} autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} required/></label>{recoveryError&&<p className="alert error">{recoveryError}</p>}<button className="btn primary full" disabled={recoveryBusy}>{recoveryBusy?'Updating…':'Update password'}</button></form></section></main>;
   if (forgotMode) return <main className="login-shell"><section className="login-panel"><img className="login-logo" src="/assets/images/perl-finc-logo.png" alt="Perl Finc"/><h1>Reset your password</h1><p className="muted">Enter your account email and we will send a secure reset link.</p><form className="stack" onSubmit={requestPasswordReset}><label>Email address<input type="email" autoComplete="email" value={recoveryEmail} onChange={e=>setRecoveryEmail(e.target.value)} required placeholder="name@perlfincsolutions.co.ke"/></label>{recoveryError&&<p className="alert error">{recoveryError}</p>}{recoveryMessage&&<p className="alert success">{recoveryMessage}</p>}<button className="btn primary full" disabled={recoveryBusy}>{recoveryBusy?'Sending…':'Send reset link'}</button></form><button type="button" className="text-btn" onClick={()=>setForgotMode(false)}>Back to sign in</button></section></main>;
@@ -192,8 +195,9 @@ function App() {
 function MetricCard({label,value,note,icon}:{label:string;value:number;note:string;icon:string}) {
   return <div className="metric-card"><div className="metric-icon">{icon}</div><p>{label}</p><strong>{value}</strong><small>{note}</small></div>;
 }
-function DataTable({headers,rows}:{headers:string[];rows:React.ReactNode[][]}) {
+function DataTable({headers,rows}:{headers:string[];rows:ReactNode[][]}) {
   if (!rows.length) return <div className="empty-state"><span>▤</span><strong>No records yet</strong><p>Records will appear here as they are added.</p></div>;
   return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>)}</tbody></table></div>;
 }
+
 export default App;
