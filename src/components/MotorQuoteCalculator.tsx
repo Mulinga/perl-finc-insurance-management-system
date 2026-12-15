@@ -261,6 +261,8 @@ function generateComparativePdf(
   results: QuoteResult[],
   selected: string[],
   logoDataUrl: string,
+  adjustments: Record<string, string>,
+  cover: string,
   details: {
     quotationNumber: string;
     registration: string;
@@ -284,7 +286,7 @@ function generateComparativePdf(
   const chosen = results.filter(
     (result) =>
       selected.includes(result.insurer) &&
-      result.status === 'available',
+      (result.status === 'available' || (result.status === 'internal' && cover !== 'Comprehensive' && number(adjustments[result.insurer]) > 0)),
   );
 
   if (!chosen.length) {
@@ -400,7 +402,12 @@ function generateComparativePdf(
     ['Passenger liability', ...chosen.map((r) => money(r.pll))],
     ['Levies (workbook reference)', ...chosen.map((r) => money(r.levies))],
     ['Stamp duty (workbook reference)', ...chosen.map((r) => money(r.stampDuty))],
-    ['TOTAL INDICATIVE PREMIUM', ...chosen.map((r) => money(r.total))],
+    ...(cover === 'Comprehensive'
+      ? [['Broker commission', ...chosen.map((r) => money((r.basePremium + r.excessProtector + r.pvt + r.pll) * number(adjustments[r.insurer]) / 100))]]
+      : [['Broker fee', ...chosen.map((r) => money(number(adjustments[r.insurer]))]]),
+    ['TOTAL CUSTOMER PAYABLE', ...chosen.map((r) => money(r.total + (cover === 'Comprehensive'
+      ? (r.basePremium + r.excessProtector + r.pvt + r.pll) * number(adjustments[r.insurer]) / 100
+      : number(adjustments[r.insurer]))))],
   ];
 
   //const colWidth = (pageWidth - margin * 2) / columns.length;
@@ -574,6 +581,7 @@ export default function MotorQuoteCalculator() {
   const [selected, setSelected] = useState<string[]>([]);
   const [results, setResults] = useState<QuoteResult[]>([]);
   const [quotationNumber, setQuotationNumber] = useState('');
+  const [adjustments, setAdjustments] = useState<Record<string, string>>({});
 
   useEffect(() => {
     async function initialise() {
@@ -675,6 +683,7 @@ export default function MotorQuoteCalculator() {
     );
 
     setResults(adjusted);
+    setAdjustments(Object.fromEntries(adjusted.map((result) => [result.insurer, '0'])));
     setSelected(
       adjusted
         .filter((result) => result.status === 'available')
@@ -698,7 +707,7 @@ export default function MotorQuoteCalculator() {
     try {
       const logoDataUrl = await loadPerlFincLogo();
 
-      generateComparativePdf(currentClient, results, selected, logoDataUrl, {
+      generateComparativePdf(currentClient, results, selected, logoDataUrl, adjustments, cover, {
         quotationNumber,
         registration,
         make,
@@ -730,8 +739,8 @@ export default function MotorQuoteCalculator() {
     }
 
     const clientReady = results.filter(
-      (result) =>
-        selected.includes(result.insurer) && result.status === 'available',
+      (result) => selected.includes(result.insurer) &&
+        (result.status === 'available' || (result.status === 'internal' && cover !== 'Comprehensive' && number(adjustments[result.insurer]) > 0)),
     );
 
     if (!clientReady.length) {
@@ -756,7 +765,15 @@ export default function MotorQuoteCalculator() {
         tonnes: number(tonnes),
         passengers: number(passengers),
       },
-      insurerOptions: results,
+      insurerOptions: results.map((result) => ({
+        ...result,
+        brokerAdjustment: cover === 'Comprehensive'
+          ? { type: 'commission_percentage', value: number(adjustments[result.insurer]), amount: (result.basePremium + result.excessProtector + result.pvt + result.pll) * number(adjustments[result.insurer]) / 100 }
+          : { type: 'broker_fee', value: number(adjustments[result.insurer]), amount: number(adjustments[result.insurer]) },
+        customerTotal: result.total + (cover === 'Comprehensive'
+          ? (result.basePremium + result.excessProtector + result.pvt + result.pll) * number(adjustments[result.insurer]) / 100
+          : number(adjustments[result.insurer])),
+      })),
       selectedInsurers: clientReady.map((result) => result.insurer),
       source: 'Perl Finc Motor Pricing Workbook',
       pricingStatus: 'Reference rates; insurer confirmation required.',
@@ -770,7 +787,9 @@ export default function MotorQuoteCalculator() {
       client_id: clientId,
       status: 'draft',
       quotation_date: new Date().toISOString().slice(0, 10),
-      quoted_total: Math.min(...clientReady.map((result) => result.total)),
+      quoted_total: Math.min(...clientReady.map((result) => result.total + (cover === 'Comprehensive'
+        ? (result.basePremium + result.excessProtector + result.pvt + result.pll) * number(adjustments[result.insurer]) / 100
+        : number(adjustments[result.insurer])))),
       currency: 'KES',
       notes: JSON.stringify(snapshot),
       created_by: (await supabase.auth.getUser()).data.user?.id,
@@ -967,7 +986,8 @@ export default function MotorQuoteCalculator() {
                   <th>PLL</th>
                   <th>Levies</th>
                   <th>Stamp duty</th>
-                  <th>Total</th>
+                  <th>{cover === 'Comprehensive' ? 'Commission (%)' : 'Broker fee (KES)'}</th>
+                  <th>Customer total</th>
                   <th>Status</th>
                 </tr>
               </thead>
@@ -977,7 +997,7 @@ export default function MotorQuoteCalculator() {
                     <td>
                       <input
                         type="checkbox"
-                        disabled={result.status !== 'available'}
+                        disabled={result.status !== 'available' && !(result.status === 'internal' && cover !== 'Comprehensive' && number(adjustments[result.insurer]) > 0)}
                         checked={selected.includes(result.insurer)}
                         onChange={(event) =>
                           setSelected((current) =>
@@ -995,12 +1015,23 @@ export default function MotorQuoteCalculator() {
                     <td>{result.pll ? money(result.pll) : '—'}</td>
                     <td>{result.levies ? money(result.levies) : '—'}</td>
                     <td>{result.stampDuty ? money(result.stampDuty) : '—'}</td>
-                    <td>{result.total ? money(result.total) : '—'}</td>
                     <td>
-                      {result.status === 'available'
-                        ? 'Available'
+                      {result.status !== 'not-offered' ? (
+                        <input type="number" min="0" step="0.01" max={cover === 'Comprehensive' ? 100 : undefined}
+                          aria-label={cover === 'Comprehensive' ? `Commission percentage for ${result.insurer}` : `Broker fee for ${result.insurer}`}
+                          value={adjustments[result.insurer] ?? '0'}
+                          onChange={(event) => setAdjustments((current) => ({ ...current, [result.insurer]: event.target.value }))}
+                          style={{ width: 92 }} />
+                      ) : '—'}
+                    </td>
+                    <td>{result.total ? money(result.total + (cover === 'Comprehensive'
+                      ? (result.basePremium + result.excessProtector + result.pvt + result.pll) * number(adjustments[result.insurer]) / 100
+                      : number(adjustments[result.insurer]))) : '—'}</td>
+                    <td>
+                      {result.status === 'available' || (result.status === 'internal' && cover !== 'Comprehensive' && number(adjustments[result.insurer]) > 0)
+                        ? 'Available to quote'
                         : result.status === 'internal'
-                          ? 'Internal net rate'
+                          ? 'Add broker fee to share'
                           : 'Not offered'}
                     </td>
                   </tr>
