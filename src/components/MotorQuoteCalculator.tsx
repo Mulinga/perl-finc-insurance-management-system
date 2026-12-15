@@ -404,7 +404,7 @@ function generateComparativePdf(
     ['Stamp duty (workbook reference)', ...chosen.map((r) => money(r.stampDuty))],
     ...(cover === 'Comprehensive'
       ? [['Broker commission', ...chosen.map((r) => money((r.basePremium + r.excessProtector + r.pvt + r.pll) * number(adjustments[r.insurer]) / 100))]]
-      : [['Broker fee', ...chosen.map((r) => money(number(adjustments[r.insurer]))]]),
+      : [['Broker fee', ...chosen.map((r) => money(number(adjustments[r.insurer])))]]),
     ['TOTAL CUSTOMER PAYABLE', ...chosen.map((r) => money(r.total + (cover === 'Comprehensive'
       ? (r.basePremium + r.excessProtector + r.pvt + r.pll) * number(adjustments[r.insurer]) / 100
       : number(adjustments[r.insurer]))))],
