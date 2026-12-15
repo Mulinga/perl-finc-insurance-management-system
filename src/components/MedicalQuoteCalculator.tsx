@@ -189,6 +189,7 @@ async function imageToDataUrl(path: string): Promise<string | null> {
 async function createMedicalPdf(
   client: { name: string; phone: string; email?: string | null },
   reference: string, results: MedicalResult[], selected: string[],
+  commissions: Record<string, string>,
   details: { principalAge: number; spouseAge: number | null; children: number;
     family: string; inpatientLimit: number; outpatientLimit: number;
     outpatientBasis: string; maternityLimit: number; dentalLimit: number; opticalLimit: number },
@@ -240,13 +241,14 @@ async function createMedicalPdf(
   y += 4; heading('Comparative premiums');
 
   const cols = [
-    { title: 'Insurer / plan', width: 53 },
-    { title: 'Inpatient', width: 25 },
-    { title: 'Outpatient', width: 25 },
-    { title: 'Maternity', width: 22 },
-    { title: 'Dental', width: 19 },
-    { title: 'Optical', width: 19 },
-    { title: 'Total (KES)', width: 32 },
+    { title: 'Insurer / plan', width: 43 },
+    { title: 'Inpatient', width: 21 },
+    { title: 'Outpatient', width: 21 },
+    { title: 'Maternity', width: 17 },
+    { title: 'Dental', width: 15 },
+    { title: 'Optical', width: 15 },
+    { title: 'Commission', width: 23 },
+    { title: 'Customer total', width: 25 },
   ];
   const rowH = 13;
   const drawRow = (values: string[], header = false, bold = false) => {
@@ -269,7 +271,9 @@ async function createMedicalPdf(
   options.forEach(r => drawRow([
     `${r.insurer}\n${r.plan}`,
     money(r.inpatient), money(r.outpatient), money(r.maternity),
-    money(r.dental), money(r.optical), money(r.total),
+    money(r.dental), money(r.optical),
+    money(r.beforeLevies * num(commissions[r.product + '::' + r.plan]) / 100),
+    money(r.total + r.beforeLevies * num(commissions[r.product + '::' + r.plan]) / 100),
   ], false, true));
 
   y += 5;
@@ -320,6 +324,7 @@ export default function MedicalQuoteCalculator() {
   const [results,setResults] = useState<MedicalResult[]>([]);
   const [selected,setSelected] = useState<string[]>([]);
   const [reference,setReference] = useState('');
+  const [commissions,setCommissions] = useState<Record<string,string>>({});
 
   useEffect(()=>{
     (async()=>{
@@ -365,6 +370,7 @@ export default function MedicalQuoteCalculator() {
     const calculated=productPlans.map(p=>calculateProduct(rates,p.product,p.plan,pa,sa,kids,ip,
       num(outpatientLimit),outpatientBasis,num(maternityLimit),num(dentalLimit),num(opticalLimit),family));
     setResults(calculated);
+    setCommissions(Object.fromEntries(calculated.map(r=>[r.product + '::' + r.plan,'0'])));
     setSelected(calculated.filter(r=>r.status==='available').map(r=>`${r.product}::${r.plan}`));
     setReference(`PFM-${new Date().toISOString().slice(0,10).replaceAll('-','')}-${Math.floor(1000+Math.random()*9000)}`);
   }
@@ -372,7 +378,7 @@ export default function MedicalQuoteCalculator() {
   async function download(){
     if(!client||!reference){setError('Select a client and run the comparison first.');return;}
     try{
-      await createMedicalPdf(client,reference,results,selected,{
+      await createMedicalPdf(client,reference,results,selected,commissions,{
         principalAge:num(principalAge),spouseAge:includeSpouse?num(spouseAge):null,
         children:num(children),family,inpatientLimit:num(inpatientLimit),
         outpatientLimit:num(outpatientLimit),outpatientBasis,
@@ -439,14 +445,15 @@ export default function MedicalQuoteCalculator() {
     {results.length>0&&<section className="panel">
       <div className="panel-heading"><div><h2>Medical plan comparison</h2><p className="muted">Reference: {reference} · Family: {family}</p></div></div>
       <div className="table-wrap"><table><thead><tr>
-        <th>Include</th><th>Insurer / product</th><th>Plan</th><th>Inpatient</th><th>Outpatient</th><th>Maternity</th><th>Dental</th><th>Optical</th><th>Total</th><th>Rate card</th><th>Status</th>
+        <th>Include</th><th>Insurer / product</th><th>Plan</th><th>Inpatient</th><th>Outpatient</th><th>Maternity</th><th>Dental</th><th>Optical</th><th>Commission (%)</th><th>Customer total</th><th>Rate card</th><th>Status</th>
       </tr></thead><tbody>{results.map(r=><tr key={`${r.product}::${r.plan}`}>
         <td><input type="checkbox" disabled={r.status!=='available'} checked={selected.includes(`${r.product}::${r.plan}`)}
           onChange={e=>setSelected(s=>e.target.checked?[...s,`${r.product}::${r.plan}`]:s.filter(x=>x!==`${r.product}::${r.plan}`))}/></td>
         <td>{r.insurer}<br/><span className="muted">{r.product}</span></td><td>{r.plan}</td>
         <td>{r.inpatient?money(r.inpatient):'—'}</td><td>{r.outpatient?money(r.outpatient):'—'}</td>
         <td>{r.maternity?money(r.maternity):'—'}</td><td>{r.dental?money(r.dental):'—'}</td><td>{r.optical?money(r.optical):'—'}</td>
-        <td>{r.status==='available'?money(r.total):'—'}</td><td>{r.rateDate||'—'}</td>
+        <td>{r.status==='available'?<input type="number" min="0" max="100" step="0.01" aria-label={'Commission percentage for ' + r.product + ' ' + r.plan} style={{width:82}} value={commissions[r.product + '::' + r.plan]??'0'} onChange={e=>setCommissions(current=>({...current,[r.product + '::' + r.plan]:e.target.value}))}/>: '—'}</td>
+        <td>{r.status==='available'?money(r.total+r.beforeLevies*num(commissions[r.product + '::' + r.plan])/100):'—'}</td><td>{r.rateDate||'—'}</td>
         <td>{r.status==='available'?'Available':r.reason}</td>
       </tr>)}</tbody></table></div>
       <div className="stack">{results.filter(r=>r.status!=='available').map(r=><p className="tiny muted" key={`${r.product}${r.plan}`}><strong>{r.product} — {r.plan}:</strong> {r.reason}</p>)}</div>
