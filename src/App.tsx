@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from './context/AuthContext';
 import { supabase } from './lib/supabase';
+import { recordMpesaPayment, ApiError, getEmailLog } from './lib/api';
 import MotorQuoteCalculator from './components/MotorQuoteCalculator';
 import MedicalQuoteCalculator from './components/MedicalQuoteCalculator';
 import './App.css';
@@ -23,6 +24,9 @@ const money = (amount: number, currency = 'KES') => new Intl.NumberFormat('en-KE
 const displayClient = (c: Pick<Client, 'client_type' | 'first_name' | 'last_name' | 'company_name'>) =>
   c.client_type === 'corporate' ? c.company_name || 'Corporate client' : [c.first_name, c.last_name].filter(Boolean).join(' ') || 'Individual client';
 
+// The API wants a full datetime with offset: now if paid today, otherwise midday Nairobi time.
+const paidOnIso = (d: string) => d === new Date().toISOString().slice(0, 10) ? new Date().toISOString() : d + 'T12:00:00+03:00';
+
 function App() {
   const { user, profile, loading, error, signIn, signOut } = useAuth();
   const [section, setSection] = useState<Section>('Overview');
@@ -41,6 +45,14 @@ function App() {
   const [showQuoteForm, setShowQuoteForm] = useState(false);
   const [quoteCalculator, setQuoteCalculator] = useState<'Motor' | 'Medical'>('Motor');
   const [saving, setSaving] = useState(false);
+  const [showPayForm, setShowPayForm] = useState(false);
+  const [payError, setPayError] = useState('');
+  const [mismatch, setMismatch] = useState<number | null>(null);
+  const [payPolicy, setPayPolicy] = useState('');
+  const [viewPay, setViewPay] = useState<any>(null);
+  const [viewEmails, setViewEmails] = useState<any[]>([]);
+  const [viewStaff, setViewStaff] = useState('');
+  const isAdmin = profile?.role === 'admin';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
@@ -60,14 +72,14 @@ function App() {
     const [c, q, p, pay, r, i, pr, cp, qp, pp, payp] = await Promise.all([
       supabase.from('clients').select('id,client_type,first_name,last_name,company_name,email,phone,created_at').order('created_at', { ascending: false }),
       supabase.from('quotations').select('id,quotation_number,status,quotation_date,valid_until,quoted_total,currency,clients(first_name,last_name,company_name)').order('created_at', { ascending: false }),
-      supabase.from('policies').select('id,policy_number,status,premium_amount,end_date,clients(first_name,last_name,company_name),insurers(name)').order('created_at', { ascending: false }),
-      supabase.from('payments').select('id,amount,payment_method,payment_status,transaction_reference,payment_date,clients(first_name,last_name,company_name)').order('created_at', { ascending: false }),
+      supabase.from('policies').select('id,client_id,policy_number,status,premium_amount,end_date,clients(first_name,last_name,company_name),insurers(name)').order('created_at', { ascending: false }),
+      supabase.from('payments').select('*,clients(first_name,last_name,company_name)').order('created_at', { ascending: false }),
       supabase.from('renewals').select('id,due_date,status,notes,policies(policy_number,clients(first_name,last_name,company_name))').order('due_date'),
       supabase.from('insurers').select('id,name,contact_email,contact_phone,integration_status,is_active').order('name'),
       supabase.from('insurance_products').select('id,name,description,is_active,insurers(name),insurance_categories(name)').order('name'),
       supabase.from('clients').select('*', { count: 'exact', head: true }),
       supabase.from('quotations').select('*', { count: 'exact', head: true }),
-      supabase.from('policies').select('*', { count: 'exact', head: true }).eq('status', 'active'),
+      supabase.from('policies').select('*', { count: 'exact', head: true }).eq('status', 'issued'),
       supabase.from('payments').select('*', { count: 'exact', head: true }).eq('payment_status', 'pending'),
     ]);
     const firstError = [c.error,q.error,p.error,pay.error,r.error,i.error,pr.error].find(Boolean);
@@ -146,6 +158,38 @@ function App() {
     setNotice('Client registered successfully.'); setShowClientForm(false); await loadData();
   }
 
+  async function openPayment(p: any) {
+    setViewPay(p); setViewEmails([]); setViewStaff('');
+    const uid = p.recorded_by || p.created_by;
+    if (uid) { const { data } = await supabase.from('profiles').select('full_name,email').eq('id', uid).maybeSingle(); setViewStaff(data ? (data.full_name || data.email) : 'Unknown user'); }
+    try { setViewEmails(p.policy_id ? await getEmailLog({ policyId: p.policy_id }) : p.client_id ? await getEmailLog({ clientId: p.client_id }) : []); } catch { /* history is best-effort */ }
+  }
+  async function recordPayment(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setSaving(true); setPayError(''); setNotice('');
+    const f = new FormData(e.currentTarget);
+    const pol = policies.find(x => x.id === String(f.get('policy_id')));
+    if (!pol) { setPayError('Select a policy.'); setSaving(false); return; }
+    try {
+      const res = await recordMpesaPayment({
+        clientId: pol.client_id, policyId: pol.id,
+        channel: String(f.get('channel')) as any,
+        receipt: String(f.get('receipt')).trim().toUpperCase(),
+        amount: Number(f.get('amount')), paidOn: paidOnIso(String(f.get('paid_on'))),
+        ...(mismatch !== null ? { acceptMismatch: true } : {}),
+      } as any);
+      setNotice(res.policiesIssued > 0 ? `Payment ${res.reference} recorded. ${res.policiesIssued} policy issued.` : `Payment ${res.reference} recorded, but no matching policy was found.`);
+      setShowPayForm(false); setMismatch(null); setPayPolicy(''); await loadData();
+    } catch (err) {
+      const a = err instanceof ApiError ? err : null;
+      if (a?.code === 'amount_mismatch') {
+        const exp = Number(a.body?.expected ?? a.body?.expectedAmount ?? 0);
+        setMismatch(exp); setPayError(`Amount differs from the expected ${money(exp)}. Submit again to confirm.`);
+      } else if (a?.code === 'duplicate_receipt') setPayError('This M-Pesa code has already been recorded.');
+      else if (a?.code === 'not_pending') setPayError('This policy is not awaiting payment.');
+      else setPayError(err instanceof Error ? err.message : 'Could not record payment.');
+    }
+    setSaving(false);
+  }
   async function addQuote(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setSaving(true); setNotice('');
     const f = new FormData(e.currentTarget);
@@ -181,7 +225,7 @@ function App() {
       <div className="page-content"><div className="page-heading"><div><p className="eyebrow">BROKERAGE OPERATIONS</p><h1>{title}{section==='Overview'?', '+(profile.full_name?.split(' ')[0] || 'there'):''}</h1><p className="muted">{section==='Overview'?'A clear view of your client and policy servicing activity.':'Manage your '+section.toLowerCase()+' records in one place.'}</p></div>{section==='Clients'&&<button className="btn primary" onClick={()=>setShowClientForm(v=>!v)}>＋ New client</button>}{section==='Quotations'&&<button className="btn primary" onClick={()=>setShowQuoteForm(v=>!v)}>＋ New quotation</button>}</div>
         {dataError&&<div className="alert error">{dataError}</div>}{notice&&<div className="alert success">{notice}</div>}
         {dataLoading&&<p className="muted">Refreshing records…</p>}
-        {section==='Overview'&&<><div className="metric-grid"><MetricCard label="Registered clients" value={metrics.clients} note="Client records" icon="♙"/><MetricCard label="Quotations" value={metrics.quotations} note="All quotation statuses" icon="▤"/><MetricCard label="Active policies" value={metrics.activePolicies} note="Currently active" icon="✓"/><MetricCard label="Pending payments" value={metrics.pendingPayments} note="Awaiting confirmation" icon="◷"/></div><div className="two-column"><section className="panel"><div className="panel-heading"><div><h2>Recent quotations</h2><p className="muted">Latest quotation activity</p></div><button className="text-btn" onClick={()=>setSection('Quotations')}>View all →</button></div><DataTable headers={['Reference','Client','Date','Amount','Status']} rows={recentQuotes.map(q=>[q.quotation_number,clientName(q),q.quotation_date,money(q.quoted_total,q.currency),badge(q.status)])}/></section><section className="panel quick-panel"><h2>Quick actions</h2><p className="muted">Keep the workflow moving.</p><button onClick={()=>{setSection('Clients');setShowClientForm(true)}} className="quick-action"><b>＋</b><span><strong>Register a client</strong><small>Create an individual or corporate record</small></span></button><button onClick={()=>{setSection('Quotations');setShowQuoteForm(true)}} className="quick-action"><b>▤</b><span><strong>Prepare a quotation</strong><small>Start a new client quotation draft</small></span></button><button onClick={()=>setSection('Policies')} className="quick-action"><b>✓</b><span><strong>Review policies</strong><small>Check policy status and expiry dates</small></span></button></section></div><div className="demo-note"><strong>Demo data notice</strong><span>Sample clients, premiums, policies and payment references are fictional and for demonstration only. They are not insurer-issued offers, active contracts or evidence of funds received.</span></div></>}
+        {section==='Overview'&&<><div className="metric-grid"><MetricCard label="Registered clients" value={metrics.clients} note="Client records" icon="♙"/><MetricCard label="Quotations" value={metrics.quotations} note="All quotation statuses" icon="▤"/><MetricCard label="Active policies" value={metrics.activePolicies} note="Issued and in force" icon="✓"/><MetricCard label="Pending payments" value={metrics.pendingPayments} note="Awaiting confirmation" icon="◷"/></div><div className="two-column"><section className="panel"><div className="panel-heading"><div><h2>Recent quotations</h2><p className="muted">Latest quotation activity</p></div><button className="text-btn" onClick={()=>setSection('Quotations')}>View all →</button></div><DataTable headers={['Reference','Client','Date','Amount','Status']} rows={recentQuotes.map(q=>[q.quotation_number,clientName(q),q.quotation_date,money(q.quoted_total,q.currency),badge(q.status)])}/></section><section className="panel quick-panel"><h2>Quick actions</h2><p className="muted">Keep the workflow moving.</p><button onClick={()=>{setSection('Clients');setShowClientForm(true)}} className="quick-action"><b>＋</b><span><strong>Register a client</strong><small>Create an individual or corporate record</small></span></button><button onClick={()=>{setSection('Quotations');setShowQuoteForm(true)}} className="quick-action"><b>▤</b><span><strong>Prepare a quotation</strong><small>Start a new client quotation draft</small></span></button><button onClick={()=>setSection('Policies')} className="quick-action"><b>✓</b><span><strong>Review policies</strong><small>Check policy status and expiry dates</small></span></button></section></div><div className="demo-note"><strong>Demo data notice</strong><span>Sample clients, premiums, policies and payment references are fictional and for demonstration only. They are not insurer-issued offers, active contracts or evidence of funds received.</span></div></>}
         {section==='Clients'&&<>{showClientForm&&<form className="panel form-panel" onSubmit={addClient}><div className="panel-heading"><h2>Register a client</h2><button type="button" className="text-btn" onClick={()=>setShowClientForm(false)}>Close ×</button></div><div className="form-grid"><label>Client type<select name="client_type"><option value="individual">Individual</option><option value="corporate">Corporate</option></select></label><label>Phone number *<input name="phone" required placeholder="+2547…" /></label><label>First name<input name="first_name" placeholder="First name (individual)" /></label><label>Last name<input name="last_name" placeholder="Last name (individual)" /></label><label>Company name<input name="company_name" placeholder="Company (corporate)" /></label><label>Email address<input name="email" type="email" placeholder="client@example.com" /></label><label>National ID<input name="national_id" /></label><label>KRA PIN<input name="kra_pin" /></label><label className="wide">Physical address<input name="physical_address" placeholder="Town / area, county" /></label></div><div className="form-actions"><button className="btn primary" disabled={saving}>{saving?'Saving…':'Save client'}</button><button type="button" className="btn outline" onClick={()=>setShowClientForm(false)}>Cancel</button></div></form>}<section className="panel"><div className="panel-heading"><div><h2>Client register</h2><p className="muted">{clients.length} client records</p></div></div><DataTable headers={['Client','Type','Email','Phone','Added']} rows={clients.map(c=>[displayClient(c),c.client_type,c.email||'—',c.phone,new Date(c.created_at).toLocaleDateString('en-KE')])}/></section></>}
         {section==='Quotations'&&<>
           <section className="panel">
@@ -196,7 +240,7 @@ function App() {
           <section className="panel"><div className="panel-heading"><div><h2>Quotation register</h2><p className="muted">{quotes.length} quotations</p></div></div><DataTable headers={['Reference','Client','Date','Valid until','Total','Status']} rows={quotes.map(q=>[q.quotation_number,clientName(q),q.quotation_date,q.valid_until||'—',money(q.quoted_total,q.currency),badge(q.status)])}/></section>
         </>}
         {section==='Policies'&&<section className="panel"><div className="panel-heading"><h2>Policy register</h2></div><DataTable headers={['Policy number','Client','Insurer','Status','Premium','Expiry']} rows={policies.map(p=>[p.policy_number,clientName(p),p.insurers?.name||'—',badge(p.status),money(p.premium_amount),p.end_date||'—'])}/></section>}
-        {section==='Payments'&&<section className="panel"><div className="panel-heading"><h2>Payment register</h2></div><DataTable headers={['Client','Reference','Method','Amount','Status','Date']} rows={payments.map(p=>[clientName(p),p.transaction_reference||'—',p.payment_method,money(p.amount),badge(p.payment_status),p.payment_date?new Date(p.payment_date).toLocaleDateString('en-KE'):'—'])}/></section>}
+        {section==='Payments'&&<>{showPayForm&&<form className="panel form-panel" onSubmit={recordPayment}><div className="panel-heading"><h2>Record M-Pesa payment</h2><button type="button" className="text-btn" onClick={()=>{setShowPayForm(false);setMismatch(null);setPayError('')}}>Close ×</button></div>{payError&&<div className="alert error">{payError}</div>}<div className="form-grid"><label className="wide">Policy *<select name="policy_id" required value={payPolicy} onChange={ev=>{setPayPolicy(ev.target.value);setMismatch(null);setPayError('')}}><option value="" disabled>Select a pending policy</option>{policies.filter(x=>x.status==='pending').map(x=><option key={x.id} value={x.id}>{x.policy_number} — {clientName(x)} — {money(x.premium_amount)}</option>)}</select></label><label>Channel *<select name="channel" required defaultValue="paybill"><option value="paybill">Paybill</option><option value="till">Till</option><option value="direct">Direct (send money)</option></select></label><label>M-Pesa code *<input name="receipt" required pattern="[A-Za-z0-9]{10}" maxLength={10} placeholder="e.g. SLK4X9ABCD" /></label><label>Amount (KES) *<input name="amount" type="number" min="1" step="0.01" required key={payPolicy} defaultValue={policies.find(x=>x.id===payPolicy)?.premium_amount||''} /></label><label>Paid on *<input name="paid_on" type="date" required defaultValue={new Date().toISOString().slice(0,10)} max={new Date().toISOString().slice(0,10)} /></label></div><div className="form-actions"><button className="btn primary" disabled={saving}>{saving?'Saving…':mismatch!==null?'Confirm and record':'Record payment'}</button></div></form>}{viewPay&&<section className="panel"><div className="panel-heading"><h2>Payment {viewPay.transaction_reference||viewPay.id}</h2><div>{isAdmin&&<button className="btn outline small" disabled title="Needs a payments-update function (see context.md)">Edit</button>} <button className="text-btn" onClick={()=>setViewPay(null)}>Close ×</button></div></div><DataTable headers={['Client','Channel','Amount','Status','Paid','Recorded','Recorded by']} rows={[[clientName(viewPay),viewPay.mpesa_channel||viewPay.payment_method,money(viewPay.amount),badge(viewPay.payment_status),viewPay.payment_date?new Date(viewPay.payment_date).toLocaleString('en-KE'):'—',viewPay.created_at?new Date(viewPay.created_at).toLocaleString('en-KE'):'—',viewStaff||'—']]}/><h3>Email history</h3>{viewEmails.length?<DataTable headers={['Template','To','Status','Error','Sent']} rows={viewEmails.map(m=>[m.template,(m.to_emails||[]).join(', '),badge(m.status||'—'),m.error||'—',new Date(m.created_at).toLocaleString('en-KE')])}/>:<p className="muted">No emails logged.</p>}</section>}<section className="panel"><div className="panel-heading"><h2>Payment register</h2><button className="btn primary small" onClick={()=>setShowPayForm(true)}>＋ Record payment</button></div><DataTable headers={['Client','Reference','Method','Amount','Status','Date','']} rows={payments.map(p=>[clientName(p),p.transaction_reference||'—',p.payment_method,money(p.amount),badge(p.payment_status),p.payment_date?new Date(p.payment_date).toLocaleDateString('en-KE'):'—',<button className="btn outline small" onClick={()=>openPayment(p)}>View</button>])}/></section></>}
         {section==='Renewals'&&<section className="panel"><div className="panel-heading"><h2>Renewal diary</h2></div><DataTable headers={['Policy','Client','Due date','Status','Notes']} rows={renewals.map(r=>[r.policies?.policy_number||'—',clientName(r.policies),r.due_date,badge(r.status),r.notes||'—'])}/></section>}
         {section==='Insurers'&&<section className="panel"><div className="panel-heading"><h2>Insurer directory</h2><p className="muted">Insurer connections are manual unless separately approved and configured.</p></div><DataTable headers={['Insurer','Email','Phone','Integration','Active']} rows={insurers.map(i=>[i.name,i.contact_email||'—',i.contact_phone||'—',badge(i.integration_status),i.is_active?'Yes':'No'])}/></section>}
         {section==='Products'&&<section className="panel"><div className="panel-heading"><h2>Insurance products</h2></div><DataTable headers={['Product','Insurer','Category','Description','Active']} rows={products.map(p=>[p.name,p.insurers?.name||'—',p.insurance_categories?.name||'—',p.description||'—',p.is_active?'Yes':'No'])}/></section>}
