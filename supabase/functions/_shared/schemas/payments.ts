@@ -117,3 +117,29 @@ export function stkCallbackToEvent(input: unknown): WebhookEventDTO {
     raw: input,
   };
 }
+
+/* ---------- Manual M-Pesa recording (Paybill / Till / direct): POST payments-record ---------- */
+export const MpesaChannel = z.enum(["direct", "paybill", "till"]);
+export type MpesaChannel = z.infer<typeof MpesaChannel>;
+
+export const RecordPaymentRequest = z.object({
+  paymentId: z.string().uuid().optional(), // an existing pending payment; otherwise one is created
+  clientId: z.string().uuid().optional(),
+  quotationId: z.string().uuid().optional(),
+  policyId: z.string().uuid().optional(),
+  channel: MpesaChannel,
+  receipt: z.string().regex(/^[A-Za-z0-9]{10}$/), // M-Pesa confirmation code, e.g. NLJ7RT61SV
+  amount: z.number().positive().max(1000000),
+  paidOn: z.string().datetime({ offset: true }),   // e.g. 2026-12-17T10:15:00+03:00
+  phone: z.string().min(9).max(16).optional(),     // payer's number, if known
+  acceptMismatch: z.boolean().optional(),          // staff confirmed the amount differs on purpose
+}).refine((v) => v.paymentId || (v.clientId && (v.quotationId || v.policyId)),
+  { message: "Send paymentId, or clientId with a quotationId or policyId" });
+export type RecordPaymentRequest = z.infer<typeof RecordPaymentRequest>;
+
+export const RecordPaymentResponse = z.object({
+  status: PaymentStatus,
+  reference: z.string(),
+  policiesIssued: z.number().int().nonnegative(), // 0 means no matching policy was found: tell the user
+});
+export type RecordPaymentResponse = z.infer<typeof RecordPaymentResponse>;
