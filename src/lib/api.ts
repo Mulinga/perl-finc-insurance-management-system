@@ -6,13 +6,26 @@ import {
   type StartPaymentRequest, type RecordPaymentRequest, type PaymentStatus,
 } from "../../supabase/functions/_shared/schemas/payments";
 import { SendEmailResponse, type SendEmailRequest, type EmailStatus } from "../../supabase/functions/_shared/schemas/notifications";
-import { QuoteDTO, type QuoteRequestDTO } from "../../supabase/functions/_shared/schemas/quotes";
+import { QuoteDTO, QuoteRequestDTO } from "../../supabase/functions/_shared/schemas/quotes";
 
 export type { PaymentStatus, EmailStatus };
+type QuoteRequest = ReturnType<typeof QuoteRequestDTO.parse>;
 
-async function call(name: string, body: unknown): Promise<unknown> {
+// Carries the Edge Function's error code (e.g. duplicate_receipt, amount_mismatch) and reply body.
+export class ApiError extends Error {
+  code?: string;
+  body?: any;
+  constructor(message: string, code?: string, body?: any) { super(message); this.code = code; this.body = body; }
+}
+
+async function call(name: string, body: any): Promise<unknown> {
   const { data, error } = await supabase.functions.invoke(name, { body });
-  if (error) throw new Error(error.message);
+  if (error) {
+    let b: any;
+    try { b = await (error as any).context?.json(); } catch { /* no JSON body */ }
+    const code = typeof b?.code === 'string' ? b.code : typeof b?.error === 'string' ? b.error : undefined;
+    throw new ApiError(b?.message || (typeof b?.error === 'string' ? b.error : '') || error.message, code, b);
+  }
   return data;
 }
 
@@ -23,7 +36,8 @@ export const startPayment = async (input: StartPaymentRequest) =>
 export const checkPayment = async (reference: string) =>
   CheckPaymentResponse.parse(await call("payments-status", { reference }));
 
-// Staff record a Paybill / Till payment from the customer's M-Pesa confirmation. Issues the policy.
+// Staff record a Paybill / Till / direct M-Pesa payment from the customer's confirmation.
+// Confirms the payment and sets the policy to "issued".
 export const recordMpesaPayment = async (input: RecordPaymentRequest) =>
   RecordPaymentResponse.parse(await call("payments-record", input));
 
@@ -47,4 +61,4 @@ export async function getEmailLog(filter: { clientId?: string; quotationId?: str
 }
 
 /* ---- Insurer quotes (adapter layer; falls back to a pending manual quote) ---- */
-export const requestQuote = async (input: QuoteRequestDTO) => QuoteDTO.parse(await call("quotes-request", input));
+export const requestQuote = async (input: QuoteRequest) => QuoteDTO.parse(await call("quotes-request", input));
