@@ -35,11 +35,31 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # GitHub Actions expressions have no `? :` operator, so choose the Supabase project in a shell step.
+      # main (and pull requests into main) use production; everything else uses staging.
+      - name: Select Supabase project
+        env:
+          IS_PROD: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' }}
+          PROD_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          PROD_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          STAGING_URL: ${{ secrets.STAGING_VITE_SUPABASE_URL }}
+          STAGING_KEY: ${{ secrets.STAGING_VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ "$IS_PROD" = "true" ]; then
+            TARGET=production; URL="$PROD_URL"; KEY="$PROD_KEY"
+          else
+            TARGET=staging; URL="$STAGING_URL"; KEY="$STAGING_KEY"
+          fi
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "::error::Missing Supabase secrets for $TARGET"
+            exit 1
+          fi
+          echo "Building against the $TARGET Supabase project"
+          echo "VITE_SUPABASE_URL=$URL" >> "$GITHUB_ENV"
+          echo "VITE_SUPABASE_PUBLISHABLE_KEY=$KEY" >> "$GITHUB_ENV"
+
       - name: Build application
         run: npm run build
-        env:
-          VITE_SUPABASE_URL: ${{ (github.event_name == 'pull_request' && github.base_ref == 'main') || github.ref == 'refs/heads/main' ? secrets.VITE_SUPABASE_URL : secrets.STAGING_VITE_SUPABASE_URL }}
-          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ (github.event_name == 'pull_request' && github.base_ref == 'main') || github.ref == 'refs/heads/main' ? secrets.VITE_SUPABASE_PUBLISHABLE_KEY : secrets.STAGING_VITE_SUPABASE_PUBLISHABLE_KEY }}
 
       - name: Deploy to demo.perlfincsolutions.co.ke
         if: (github.event_name == 'push' && github.ref == 'refs/heads/staging') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging')
