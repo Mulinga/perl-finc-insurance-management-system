@@ -31,6 +31,7 @@ Deno.serve(async (req) => {
         amount: parsed.data.amount,
         payment_method: "mpesa",
         payment_status: "pending",
+        mpesa_channel: "stk",
         phone,
         reference,
         recorded_by: caller.user.id,
