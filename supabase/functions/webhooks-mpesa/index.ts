@@ -34,9 +34,19 @@ Deno.serve(async (req) => {
       amount: event.amount, payload: event.raw,
     });
     if (eventError) {
-      if (eventError.code === "23505") return ack();
-      console.error(correlationId, "event insert failed", eventError.message);
-      return new Response("Error", { status: 500 });
+      if (eventError.code !== "23505") {
+        console.error(correlationId, "event insert failed", eventError.message);
+        return new Response("Error", { status: 500 });
+      }
+      // A previously stored event may not have been linked if the callback arrived
+      // before the checkout ID was saved. Retry reconciliation for unlinked events.
+      const { data: priorEvent, error: priorError } = await admin.from("mpesa_events")
+        .select("payment_id").eq("event_id", event.eventId).maybeSingle();
+      if (priorError) {
+        console.error(correlationId, "duplicate event lookup failed", priorError.message);
+        return new Response("Error", { status: 500 });
+      }
+      if (priorEvent?.payment_id) return ack();
     }
 
     const { data: payment, error: lookupError } = await admin.from("payments")
@@ -48,8 +58,8 @@ Deno.serve(async (req) => {
       return new Response("Error", { status: 500 });
     }
     if (!payment) {
-      console.error(correlationId, "no payment for checkout request", event.providerRequestId);
-      return ack();
+      console.error(correlationId, "no payment for checkout request; callback should be retried", event.providerRequestId);
+      return new Response("Payment not yet linked", { status: 503 });
     }
 
     const amountMatches = event.amount !== null &&
@@ -90,7 +100,8 @@ Deno.serve(async (req) => {
       const { error } = await admin.from("payments").update({
         payment_status: "failed",
         provider_response: event.raw,
-      }).eq("id", payment.id).eq("payment_status", "pending");
+      }).eq("id", payment.id).in("payment_status", ["pending", "confirmed"])
+        .eq("verification_status", "pending");
       if (error) console.error(correlationId, "failed status update failed", error.message);
     }
 
