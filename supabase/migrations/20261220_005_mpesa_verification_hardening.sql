@@ -1,3 +1,22 @@
+-- Prevent duplicate M-Pesa receipts in the field used by the application.
+-- If legacy duplicate references exist, resolve them before applying this migration.
+do $$
+begin
+  if exists (
+    select upper(transaction_reference)
+      from public.payments
+     where payment_method = 'mpesa' and transaction_reference is not null
+     group by upper(transaction_reference)
+    having count(*) > 1
+  ) then
+    raise exception 'Duplicate M-Pesa transaction_reference values exist. Resolve them before applying migration 005.';
+  end if;
+end $$;
+
+create unique index if not exists payments_mpesa_transaction_reference_key
+  on public.payments (upper(transaction_reference))
+  where payment_method = 'mpesa' and transaction_reference is not null;
+
 -- Payment integration hardening: provider-confirmed STK payments are verified only
 -- after the callback amount is reconciled. Manually recorded Paybill/Till payments
 -- remain pending admin verification and cannot issue a policy automatically.
