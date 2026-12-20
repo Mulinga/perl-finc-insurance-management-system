@@ -38,8 +38,8 @@ jobs:
       - name: Build application
         run: npm run build
         env:
-          VITE_SUPABASE_URL: ${{ (github.event_name == 'pull_request' && github.base_ref == 'main') || github.ref == 'refs/heads/main' ? secrets.PROD_VITE_SUPABASE_URL : secrets.STAGING_VITE_SUPABASE_URL }}
-          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ (github.event_name == 'pull_request' && github.base_ref == 'main') || github.ref == 'refs/heads/main' ? secrets.PROD_VITE_SUPABASE_PUBLISHABLE_KEY : secrets.STAGING_VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_SUPABASE_URL: ${{ (github.event_name == 'pull_request' && github.base_ref == 'main') || github.ref == 'refs/heads/main' ? secrets.VITE_SUPABASE_URL : secrets.STAGING_VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ (github.event_name == 'pull_request' && github.base_ref == 'main') || github.ref == 'refs/heads/main' ? secrets.VITE_SUPABASE_PUBLISHABLE_KEY : secrets.STAGING_VITE_SUPABASE_PUBLISHABLE_KEY }}
 
       - name: Deploy to demo.perlfincsolutions.co.ke
         if: (github.event_name == 'push' && github.ref == 'refs/heads/staging') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging')
