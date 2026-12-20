@@ -219,7 +219,7 @@ function App() {
         amount: Number(f.get('amount')), paidOn: paidOnIso(String(f.get('paid_on'))),
         ...(mismatch !== null ? { acceptMismatch: true } : {}),
       } as any);
-      setNotice(res.policiesIssued > 0 ? `Payment ${res.reference} recorded. ${res.policiesIssued} policy issued.` : `Payment ${res.reference} recorded, but no matching policy was found.`);
+      setNotice(`Payment ${res.reference} recorded and is awaiting admin verification. The policy will remain pending until the payment is verified.`);
       setShowPayForm(false); setMismatch(null); setPayPolicy(''); await loadData();
     } catch (err) {
       const a = err instanceof ApiError ? err : null;
