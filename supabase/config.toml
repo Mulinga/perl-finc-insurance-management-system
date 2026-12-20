@@ -1,0 +1,4 @@
+project_id = "perl-finc"
+
+[functions.webhooks-mpesa]
+verify_jwt = false
