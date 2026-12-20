@@ -2,13 +2,13 @@ name: Validate Supabase Edge Functions
 
 on:
   pull_request:
-    branches: [main]
+    branches: [staging, main]
     paths:
       - 'supabase/functions/**'
       - 'supabase/config.toml'
       - '.github/workflows/validate-supabase.yml'
   push:
-    branches: [main]
+    branches: [staging, main]
     paths:
       - 'supabase/functions/**'
       - 'supabase/config.toml'
