@@ -141,3 +141,65 @@ $f$;
 
 revoke all on function public.record_mpesa_payment(uuid, text, numeric, timestamptz, text, uuid, boolean) from public, anon, authenticated;
 grant execute on function public.record_mpesa_payment(uuid, text, numeric, timestamptz, text, uuid, boolean) to service_role;
+
+-- Admin-only verification for manually recorded Paybill/Till/direct receipts.
+create or replace function public.verify_mpesa_payment(
+  p_payment_id uuid,
+  p_approve boolean,
+  p_reason text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  pay public.payments%rowtype;
+  issued_count integer := 0;
+begin
+  if (select public.current_app_role()) is distinct from 'admin'::public.app_role then
+    raise exception 'admin_required';
+  end if;
+  if nullif(btrim(p_reason), '') is null then
+    raise exception 'verification_reason_required';
+  end if;
+
+  select * into pay from public.payments where id = p_payment_id for update;
+  if not found then raise exception 'payment_not_found'; end if;
+  if pay.payment_method <> 'mpesa' or pay.payment_status <> 'confirmed' then
+    raise exception 'payment_not_confirmed';
+  end if;
+  if pay.verification_status <> 'pending' then
+    raise exception 'payment_already_reviewed';
+  end if;
+
+  if p_approve then
+    update public.payments set
+      verification_status = 'verified',
+      verified_by = auth.uid(),
+      verified_at = now(),
+      needs_review = false,
+      notes = concat_ws(E'\n', notes, 'Admin verification: ' || btrim(p_reason))
+    where id = p_payment_id;
+    select count(*) into issued_count from public.policies
+     where status = 'issued'
+       and (id = pay.policy_id or (pay.policy_id is null and quotation_id = pay.quotation_id));
+  else
+    update public.payments set
+      verification_status = 'rejected',
+      verified_by = auth.uid(),
+      verified_at = now(),
+      needs_review = false,
+      notes = concat_ws(E'\n', notes, 'Admin rejection: ' || btrim(p_reason))
+    where id = p_payment_id;
+  end if;
+
+  insert into public.approval_history(entity_type, entity_id, action, previous_status, new_status, reason, performed_by)
+  values ('payment', p_payment_id, case when p_approve then 'verified' else 'rejected' end,
+    'pending', case when p_approve then 'verified' else 'rejected' end, btrim(p_reason), auth.uid());
+
+  return jsonb_build_object('verified', p_approve, 'policies_issued', issued_count);
+end;
+$$;
+
+revoke all on function public.verify_mpesa_payment(uuid, boolean, text) from public, anon;
+grant execute on function public.verify_mpesa_payment(uuid, boolean, text) to authenticated;
