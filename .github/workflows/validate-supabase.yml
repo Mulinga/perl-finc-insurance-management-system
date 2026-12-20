@@ -1,0 +1,36 @@
+name: Validate Supabase Edge Functions
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/functions/**'
+      - 'supabase/config.toml'
+      - '.github/workflows/validate-supabase.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/**'
+      - 'supabase/config.toml'
+      - '.github/workflows/validate-supabase.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  deno-check:
+    name: Type-check payment Edge Functions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check payment functions
+        run: |
+          deno check --config supabase/functions/payments-initiate/deno.json supabase/functions/payments-initiate/index.ts
+          deno check --config supabase/functions/payments-status/deno.json supabase/functions/payments-status/index.ts
+          deno check --config supabase/functions/payments-record/deno.json supabase/functions/payments-record/index.ts
+          deno check --config supabase/functions/webhooks-mpesa/deno.json supabase/functions/webhooks-mpesa/index.ts
