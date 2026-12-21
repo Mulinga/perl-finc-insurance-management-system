@@ -23,7 +23,15 @@ async function getToken(): Promise<string> {
 }
 
 function stamp() {
-  const timestamp = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14);
+  // Daraja expects the merchant's local time (East Africa Time), not UTC.
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const timestamp = `${values.year}${values.month}${values.day}${values.hour}${values.minute}${values.second}`;
   const password = btoa(env("DARAJA_SHORTCODE") + env("DARAJA_PASSKEY") + timestamp);
   return { timestamp, password };
 }

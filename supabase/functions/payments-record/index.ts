@@ -77,7 +77,7 @@ Deno.serve(async (req) => {
       const { data: row } = await caller.admin.from("payments").select("reference").eq("id", paymentId).maybeSingle();
       reference = row?.reference ?? "";
     }
-    return json({ status: "paid", reference, policiesIssued: (data as { policies_issued: number }).policies_issued });
+    return json({ status: "unknown", reference, policiesIssued: (data as { policies_issued: number }).policies_issued });
   } catch (e) {
     console.error(correlationId, "payments-record error", (e as Error).message);
     return json({ error: "Something went wrong", correlationId }, 500);

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from './context/AuthContext';
 import { supabase } from './lib/supabase';
-import { recordMpesaPayment, ApiError, getEmailLog } from './lib/api';
+import { recordMpesaPayment, startPayment, checkPayment, ApiError, getEmailLog } from './lib/api';
 import MotorQuoteCalculator from './components/MotorQuoteCalculator';
 import MedicalQuoteCalculator from './components/MedicalQuoteCalculator';
 import './App.css';
@@ -46,6 +46,9 @@ function App() {
   const [quoteCalculator, setQuoteCalculator] = useState<'Motor' | 'Medical'>('Motor');
   const [saving, setSaving] = useState(false);
   const [showPayForm, setShowPayForm] = useState(false);
+  const [showStkForm, setShowStkForm] = useState(false);
+  const [stkReference, setStkReference] = useState('');
+  const [stkStatus, setStkStatus] = useState('');
   const [payError, setPayError] = useState('');
   const [mismatch, setMismatch] = useState<number | null>(null);
   const [payPolicy, setPayPolicy] = useState('');
@@ -164,6 +167,64 @@ function App() {
     if (uid) { const { data } = await supabase.from('profiles').select('full_name,email').eq('id', uid).maybeSingle(); setViewStaff(data ? (data.full_name || data.email) : 'Unknown user'); }
     try { setViewEmails(p.policy_id ? await getEmailLog({ policyId: p.policy_id }) : p.client_id ? await getEmailLog({ clientId: p.client_id }) : []); } catch { /* history is best-effort */ }
   }
+
+  async function initiateStkPayment(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setSaving(true); setPayError(''); setNotice(''); setStkReference(''); setStkStatus('');
+    const f = new FormData(e.currentTarget);
+    const pol = policies.find(x => x.id === String(f.get('policy_id')));
+    if (!pol) { setPayError('Select a pending policy.'); setSaving(false); return; }
+    try {
+      const response = await startPayment({
+        clientId: pol.client_id, policyId: pol.id,
+        phone: String(f.get('phone')).trim(), amount: Number(f.get('amount')),
+      });
+      setStkReference(response.reference); setStkStatus(response.status);
+      setNotice('STK Push request sent. Ask the client to check their phone and enter their M-Pesa PIN. Payment remains pending until Safaricom confirms it.');
+      await loadData();
+    } catch (err) {
+      setPayError(err instanceof Error ? err.message : 'Could not initiate M-Pesa STK Push.');
+    } finally { setSaving(false); }
+  }
+
+  async function refreshStkPayment() {
+    if (!stkReference) return;
+    setSaving(true); setPayError('');
+    try {
+      const response = await checkPayment(stkReference);
+      setStkStatus(response.status);
+      if (response.status === 'paid') {
+        setNotice('Safaricom has confirmed the payment and the callback amount has been verified.');
+        await loadData();
+      } else if (response.status === 'pending') {
+        setNotice('Payment is still pending. Ask the client to complete the M-Pesa prompt.');
+      } else if (response.status === 'unknown') {
+        setNotice('Safaricom has responded, but final callback or amount verification is pending. Do not issue the policy yet.');
+      } else {
+        setNotice('The M-Pesa request was not completed successfully.');
+      }
+    } catch (err) { setPayError(err instanceof Error ? err.message : 'Could not check payment status.'); }
+    finally { setSaving(false); }
+  }
+
+
+  async function verifyPayment(p: any, approve: boolean) {
+    const reason = window.prompt(approve ? 'Enter the reason/evidence for verifying this M-Pesa receipt:' : 'Enter the reason for rejecting this M-Pesa receipt:');
+    if (!reason?.trim()) return;
+    setSaving(true); setPayError('');
+    const { data, error: verifyError } = await supabase.rpc('verify_mpesa_payment', {
+      p_payment_id: p.id, p_approve: approve, p_reason: reason.trim(),
+    });
+    setSaving(false);
+    if (verifyError) { setPayError(verifyError.message); return; }
+    const issued = Number((data as any)?.policies_issued || 0);
+    setNotice(approve
+      ? `Payment verified. ${issued ? issued + ' policy/policies issued.' : 'The policy remains pending until the full premium is verified.'}`
+      : 'Payment marked as rejected. No policy was issued.');
+    await loadData();
+    const refreshed = payments.find(x => x.id === p.id);
+    if (refreshed) await openPayment({ ...refreshed, verification_status: approve ? 'verified' : 'rejected' });
+  }
+
   async function recordPayment(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setSaving(true); setPayError(''); setNotice('');
     const f = new FormData(e.currentTarget);
@@ -177,7 +238,7 @@ function App() {
         amount: Number(f.get('amount')), paidOn: paidOnIso(String(f.get('paid_on'))),
         ...(mismatch !== null ? { acceptMismatch: true } : {}),
       } as any);
-      setNotice(res.policiesIssued > 0 ? `Payment ${res.reference} recorded. ${res.policiesIssued} policy issued.` : `Payment ${res.reference} recorded, but no matching policy was found.`);
+      setNotice(`Payment ${res.reference} recorded and is awaiting admin verification. The policy will remain pending until the payment is verified.`);
       setShowPayForm(false); setMismatch(null); setPayPolicy(''); await loadData();
     } catch (err) {
       const a = err instanceof ApiError ? err : null;
@@ -240,7 +301,7 @@ function App() {
           <section className="panel"><div className="panel-heading"><div><h2>Quotation register</h2><p className="muted">{quotes.length} quotations</p></div></div><DataTable headers={['Reference','Client','Date','Valid until','Total','Status']} rows={quotes.map(q=>[q.quotation_number,clientName(q),q.quotation_date,q.valid_until||'—',money(q.quoted_total,q.currency),badge(q.status)])}/></section>
         </>}
         {section==='Policies'&&<section className="panel"><div className="panel-heading"><h2>Policy register</h2></div><DataTable headers={['Policy number','Client','Insurer','Status','Premium','Expiry']} rows={policies.map(p=>[p.policy_number,clientName(p),p.insurers?.name||'—',badge(p.status),money(p.premium_amount),p.end_date||'—'])}/></section>}
-        {section==='Payments'&&<>{showPayForm&&<form className="panel form-panel" onSubmit={recordPayment}><div className="panel-heading"><h2>Record M-Pesa payment</h2><button type="button" className="text-btn" onClick={()=>{setShowPayForm(false);setMismatch(null);setPayError('')}}>Close ×</button></div>{payError&&<div className="alert error">{payError}</div>}<div className="form-grid"><label className="wide">Policy *<select name="policy_id" required value={payPolicy} onChange={ev=>{setPayPolicy(ev.target.value);setMismatch(null);setPayError('')}}><option value="" disabled>Select a pending policy</option>{policies.filter(x=>x.status==='pending').map(x=><option key={x.id} value={x.id}>{x.policy_number} — {clientName(x)} — {money(x.premium_amount)}</option>)}</select></label><label>Channel *<select name="channel" required defaultValue="paybill"><option value="paybill">Paybill</option><option value="till">Till</option><option value="direct">Direct (send money)</option></select></label><label>M-Pesa code *<input name="receipt" required pattern="[A-Za-z0-9]{10}" maxLength={10} placeholder="e.g. SLK4X9ABCD" /></label><label>Amount (KES) *<input name="amount" type="number" min="1" step="0.01" required key={payPolicy} defaultValue={policies.find(x=>x.id===payPolicy)?.premium_amount||''} /></label><label>Paid on *<input name="paid_on" type="date" required defaultValue={new Date().toISOString().slice(0,10)} max={new Date().toISOString().slice(0,10)} /></label></div><div className="form-actions"><button className="btn primary" disabled={saving}>{saving?'Saving…':mismatch!==null?'Confirm and record':'Record payment'}</button></div></form>}{viewPay&&<section className="panel"><div className="panel-heading"><h2>Payment {viewPay.transaction_reference||viewPay.id}</h2><div>{isAdmin&&<button className="btn outline small" disabled title="Needs a payments-update function (see context.md)">Edit</button>} <button className="text-btn" onClick={()=>setViewPay(null)}>Close ×</button></div></div><DataTable headers={['Client','Channel','Amount','Status','Paid','Recorded','Recorded by']} rows={[[clientName(viewPay),viewPay.mpesa_channel||viewPay.payment_method,money(viewPay.amount),badge(viewPay.payment_status),viewPay.payment_date?new Date(viewPay.payment_date).toLocaleString('en-KE'):'—',viewPay.created_at?new Date(viewPay.created_at).toLocaleString('en-KE'):'—',viewStaff||'—']]}/><h3>Email history</h3>{viewEmails.length?<DataTable headers={['Template','To','Status','Error','Sent']} rows={viewEmails.map(m=>[m.template,(m.to_emails||[]).join(', '),badge(m.status||'—'),m.error||'—',new Date(m.created_at).toLocaleString('en-KE')])}/>:<p className="muted">No emails logged.</p>}</section>}<section className="panel"><div className="panel-heading"><h2>Payment register</h2><button className="btn primary small" onClick={()=>setShowPayForm(true)}>＋ Record payment</button></div><DataTable headers={['Client','Reference','Method','Amount','Status','Date','']} rows={payments.map(p=>[clientName(p),p.transaction_reference||'—',p.payment_method,money(p.amount),badge(p.payment_status),p.payment_date?new Date(p.payment_date).toLocaleDateString('en-KE'):'—',<button className="btn outline small" onClick={()=>openPayment(p)}>View</button>])}/></section></>}
+        {section==='Payments'&&<>{showStkForm&&<form className="panel form-panel" onSubmit={initiateStkPayment}><div className="panel-heading"><h2>Request M-Pesa STK Push</h2><button type="button" className="text-btn" onClick={()=>setShowStkForm(false)}>Close ×</button></div>{payError&&<div className="alert error">{payError}</div>}<div className="form-grid"><label className="wide">Pending policy *<select name="policy_id" required defaultValue=""><option value="" disabled>Select a pending policy</option>{policies.filter(x=>x.status==='pending').map(x=><option key={x.id} value={x.id}>{x.policy_number} — {clientName(x)} — {money(x.premium_amount)}</option>)}</select></label><label>Client phone number *<input name="phone" required placeholder="0712345678 or 2547…" /></label><label>Amount (KES) *<input name="amount" type="number" min="1" max="250000" step="1" required /></label></div><p className="tiny muted">This sends a payment prompt to the client's phone. No policy is issued until the Safaricom callback is received and the amount is reconciled.</p><div className="form-actions"><button className="btn primary" disabled={saving}>{saving?'Sending…':'Send STK Push'}</button></div></form>}{stkReference&&<section className="panel"><div className="panel-heading"><div><h2>STK payment request</h2><p className="muted">Reference: {stkReference}</p></div>{badge(stkStatus||'pending')}</div><p className="muted">The client should complete the prompt on their phone. Refresh the status after a short wait.</p><div className="form-actions"><button className="btn outline" disabled={saving} onClick={()=>void refreshStkPayment()}>{saving?'Checking…':'Check payment status'}</button><button className="text-btn" onClick={()=>{setStkReference('');setStkStatus('');}}>Dismiss</button></div></section>}{showPayForm&&<form className="panel form-panel" onSubmit={recordPayment}><div className="panel-heading"><h2>Record M-Pesa payment</h2><button type="button" className="text-btn" onClick={()=>{setShowPayForm(false);setMismatch(null);setPayError('')}}>Close ×</button></div>{payError&&<div className="alert error">{payError}</div>}<div className="form-grid"><label className="wide">Policy *<select name="policy_id" required value={payPolicy} onChange={ev=>{setPayPolicy(ev.target.value);setMismatch(null);setPayError('')}}><option value="" disabled>Select a pending policy</option>{policies.filter(x=>x.status==='pending').map(x=><option key={x.id} value={x.id}>{x.policy_number} — {clientName(x)} — {money(x.premium_amount)}</option>)}</select></label><label>Channel *<select name="channel" required defaultValue="paybill"><option value="paybill">Paybill</option><option value="till">Till</option><option value="direct">Direct (send money)</option></select></label><label>M-Pesa code *<input name="receipt" required pattern="[A-Za-z0-9]{10}" maxLength={10} placeholder="e.g. SLK4X9ABCD" /></label><label>Amount (KES) *<input name="amount" type="number" min="1" step="0.01" required key={payPolicy} defaultValue={policies.find(x=>x.id===payPolicy)?.premium_amount||''} /></label><label>Paid on *<input name="paid_on" type="date" required defaultValue={new Date().toISOString().slice(0,10)} max={new Date().toISOString().slice(0,10)} /></label></div><div className="form-actions"><button className="btn primary" disabled={saving}>{saving?'Saving…':mismatch!==null?'Confirm and record':'Record payment'}</button></div></form>}{viewPay&&<section className="panel"><div className="panel-heading"><h2>Payment {viewPay.transaction_reference||viewPay.id}</h2><div>{isAdmin&&viewPay.payment_method==='mpesa'&&viewPay.payment_status==='confirmed'&&viewPay.verification_status==='pending'&&<><button className="btn primary small" disabled={saving} onClick={()=>void verifyPayment(viewPay,true)}>Verify receipt</button> <button className="btn outline small" disabled={saving} onClick={()=>void verifyPayment(viewPay,false)}>Reject</button></>} <button className="text-btn" onClick={()=>setViewPay(null)}>Close ×</button></div></div><DataTable headers={['Client','Channel','Amount','Status','Paid','Recorded','Recorded by']} rows={[[clientName(viewPay),viewPay.mpesa_channel||viewPay.payment_method,money(viewPay.amount),badge(viewPay.payment_status),viewPay.payment_date?new Date(viewPay.payment_date).toLocaleString('en-KE'):'—',viewPay.created_at?new Date(viewPay.created_at).toLocaleString('en-KE'):'—',viewStaff||'—']]}/><h3>Email history</h3>{viewEmails.length?<DataTable headers={['Template','To','Status','Error','Sent']} rows={viewEmails.map(m=>[m.template,(m.to_emails||[]).join(', '),badge(m.status||'—'),m.error||'—',new Date(m.created_at).toLocaleString('en-KE')])}/>:<p className="muted">No emails logged.</p>}</section>}<section className="panel"><div className="panel-heading"><div><h2>Payment register</h2><p className="muted">Initiate customer M-Pesa payments or record an external Paybill/Till receipt.</p></div><div className="form-actions"><button className="btn primary small" onClick={()=>{setShowStkForm(true);setPayError('');}}>Request STK Push</button><button className="btn outline small" onClick={()=>setShowPayForm(true)}>＋ Record manual payment</button></div></div><DataTable headers={['Client','Reference','Method','Amount','Status','Date','']} rows={payments.map(p=>[clientName(p),p.transaction_reference||'—',p.payment_method,money(p.amount),badge(p.payment_status),p.payment_date?new Date(p.payment_date).toLocaleDateString('en-KE'):'—',<button className="btn outline small" onClick={()=>openPayment(p)}>View</button>])}/></section></>}
         {section==='Renewals'&&<section className="panel"><div className="panel-heading"><h2>Renewal diary</h2></div><DataTable headers={['Policy','Client','Due date','Status','Notes']} rows={renewals.map(r=>[r.policies?.policy_number||'—',clientName(r.policies),r.due_date,badge(r.status),r.notes||'—'])}/></section>}
         {section==='Insurers'&&<section className="panel"><div className="panel-heading"><h2>Insurer directory</h2><p className="muted">Insurer connections are manual unless separately approved and configured.</p></div><DataTable headers={['Insurer','Email','Phone','Integration','Active']} rows={insurers.map(i=>[i.name,i.contact_email||'—',i.contact_phone||'—',badge(i.integration_status),i.is_active?'Yes':'No'])}/></section>}
         {section==='Products'&&<section className="panel"><div className="panel-heading"><h2>Insurance products</h2></div><DataTable headers={['Product','Insurer','Category','Description','Active']} rows={products.map(p=>[p.name,p.insurers?.name||'—',p.insurance_categories?.name||'—',p.description||'—',p.is_active?'Yes':'No'])}/></section>}

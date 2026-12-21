@@ -31,6 +31,7 @@ Deno.serve(async (req) => {
         amount: parsed.data.amount,
         payment_method: "mpesa",
         payment_status: "pending",
+        mpesa_channel: "stk",
         phone,
         reference,
         recorded_by: caller.user.id,
@@ -50,7 +51,17 @@ Deno.serve(async (req) => {
       return json({ status: "failed", reference, error: stk.message }, 502);
     }
 
-    await caller.admin.from("payments").update({ checkout_request_id: stk.checkoutRequestId }).eq("id", payment.id);
+    const { error: checkoutSaveError } = await caller.admin.from("payments")
+      .update({ checkout_request_id: stk.checkoutRequestId })
+      .eq("id", payment.id);
+    if (checkoutSaveError) {
+      console.error(correlationId, "checkout id save failed", checkoutSaveError.message);
+      await caller.admin.from("payments").update({
+        payment_status: "failed",
+        provider_response: { reason: "checkout_request_id_save_failed" },
+      }).eq("id", payment.id).eq("payment_status", "pending");
+      return json({ error: "Could not save the Safaricom request. Please try again." }, 500);
+    }
     // The browser only learns "pending". Success is decided by the callback or a status check.
     return json({ status: "pending", reference });
   } catch (e) {

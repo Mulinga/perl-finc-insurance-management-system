@@ -1,6 +1,5 @@
 // POST /functions/v1/payments-status
-// Body: { reference: string }
-// Returns the stored status. If still pending, asks Daraja and updates once.
+// Returns provider status without treating an un-reconciled payment as verified.
 import { corsHeaders, json } from "../_shared/cors.ts";
 import { requireStaff } from "../_shared/auth.ts";
 import { stkQuery } from "../_shared/daraja.ts";
@@ -10,40 +9,50 @@ import { toApiStatus } from "../_shared/payment-status.ts";
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
-
   const correlationId = crypto.randomUUID();
   try {
     const caller = await requireStaff(req);
     if (!caller) return json({ error: "Unauthorized" }, 401);
-
     const parsed = CheckPaymentRequest.safeParse(await req.json());
     if (!parsed.success) return json({ error: "Invalid request" }, 400);
-    const reference = parsed.data.reference;
 
-    const { data: p } = await caller.admin
-      .from("payments")
-      .select("id, payment_status, needs_review, checkout_request_id, transaction_reference")
-      .eq("reference", reference)
-      .maybeSingle();
-    if (!p) return json({ error: "Payment not found" }, 404);
+    const { data: payment, error } = await caller.admin.from("payments")
+      .select("id, payment_status, verification_status, needs_review, checkout_request_id, transaction_reference")
+      .eq("reference", parsed.data.reference).maybeSingle();
+    if (error) {
+      console.error(correlationId, "payment lookup failed", error.message);
+      return json({ error: "Could not check payment" }, 500);
+    }
+    if (!payment) return json({ error: "Payment not found" }, 404);
 
-    const stored = { status: toApiStatus(p), reference, receipt: p.transaction_reference ?? null };
-    // Already final, flagged for review, or no Daraja request to check yet
-    if (p.payment_status !== "pending" || p.needs_review || !p.checkout_request_id) return json(stored);
+    const stored = {
+      status: toApiStatus(payment),
+      reference: parsed.data.reference,
+      receipt: payment.transaction_reference ?? null,
+    };
+    if (payment.payment_status !== "pending" || payment.needs_review || !payment.checkout_request_id) {
+      return json(stored);
+    }
 
     try {
-      const q = await stkQuery(p.checkout_request_id);
-      if (q.state === "pending") return json(stored);
+      const result = await stkQuery(payment.checkout_request_id);
+      if (result.state === "pending") return json(stored);
 
-      // Only a pending, unreviewed payment can change, so repeat checks cannot overwrite a final state
-      await caller.admin
-        .from("payments")
-        .update(q.state === "paid"
-          ? { payment_status: "confirmed", payment_date: new Date().toISOString(), provider_response: q.raw }
-          : { payment_status: "failed", provider_response: q.raw })
-        .eq("id", p.id).eq("payment_status", "pending").eq("needs_review", false);
-      // The M-Pesa receipt number arrives later with the callback
-      return json({ status: q.state, reference, receipt: null });
+      if (result.state === "failed") {
+        await caller.admin.from("payments").update({
+          payment_status: "failed",
+          provider_response: result.raw,
+        }).eq("id", payment.id).eq("payment_status", "pending").eq("needs_review", false);
+        return json({ status: "failed", reference: parsed.data.reference, receipt: null });
+      }
+
+      // Daraja query confirms the request, but the callback's amount and receipt are
+      // still required before the payment can be verified and a policy can be issued.
+      await caller.admin.from("payments").update({
+        payment_status: "confirmed",
+        provider_response: result.raw,
+      }).eq("id", payment.id).eq("payment_status", "pending").eq("needs_review", false);
+      return json({ status: "unknown", reference: parsed.data.reference, receipt: null });
     } catch (e) {
       console.error(correlationId, "stk query failed", (e as Error).message);
       return json(stored);

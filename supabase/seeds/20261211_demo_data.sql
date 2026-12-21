@@ -53,6 +53,9 @@ DECLARE
   v_policy_b UUID;
 BEGIN
   SELECT id INTO v_admin FROM public.profiles WHERE email = 'admin@perlfincsolutions.co.ke' LIMIT 1;
+  IF v_admin IS NULL THEN
+    RAISE EXCEPTION 'admin@perlfincsolutions.co.ke profile not found: create that Auth user first';
+  END IF;
   SELECT id INTO v_motor FROM public.insurance_categories WHERE name = 'Motor';
   SELECT id INTO v_medical FROM public.insurance_categories WHERE name = 'Medical';
   SELECT id INTO v_property FROM public.insurance_categories WHERE name = 'Property';
@@ -121,10 +124,11 @@ BEGIN
     VALUES (v_quote_c,v_jubilee,v_property_product,'Illustrative domestic package cover.',16000,1280,960,510,'Illustrative terms only. Subject to insurer confirmation.','DEMO-JUB-PROP-003');
   END IF;
 
+  -- Starts 'pending'; the verified payment below issues it (full premium must be received and admin-verified).
   SELECT id INTO v_policy_a FROM public.policies WHERE policy_number = 'DEMO-POL-2026-001' AND insurer_id = v_jubilee;
   IF v_policy_a IS NULL THEN
     INSERT INTO public.policies (policy_number, client_id, insurer_id, product_id, quotation_id, status, start_date, end_date, premium_amount, notes, recorded_by)
-    VALUES ('DEMO-POL-2026-001',v_client_b,v_jubilee,v_property_product,v_quote_c,'active',CURRENT_DATE-5,CURRENT_DATE+360,18750,'DEMO DATA — sample policy record. Not an issued insurance contract.',v_admin)
+    VALUES ('DEMO-POL-2026-001',v_client_b,v_jubilee,v_property_product,v_quote_c,'pending',CURRENT_DATE-5,CURRENT_DATE+360,18750,'DEMO DATA — sample policy record. Not an issued insurance contract.',v_admin)
     RETURNING id INTO v_policy_a;
   END IF;
 
@@ -136,8 +140,8 @@ BEGIN
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM public.payments WHERE transaction_reference = 'DEMO-MPESA-001') THEN
-    INSERT INTO public.payments (client_id, quotation_id, policy_id, amount, payment_method, payment_status, transaction_reference, payment_date, notes, recorded_by)
-    VALUES (v_client_b,v_quote_c,v_policy_a,18750,'mpesa','confirmed','DEMO-MPESA-001',NOW()-INTERVAL '4 days','DEMO DATA — illustrative payment; no real funds were transferred.',v_admin);
+    INSERT INTO public.payments (client_id, quotation_id, policy_id, amount, payment_method, payment_status, verification_status, needs_review, verified_by, verified_at, transaction_reference, payment_date, notes, recorded_by)
+    VALUES (v_client_b,v_quote_c,v_policy_a,18750,'mpesa','confirmed','verified',false,v_admin,NOW()-INTERVAL '4 days','DEMO-MPESA-001',NOW()-INTERVAL '4 days','DEMO DATA — illustrative payment; no real funds were transferred.',v_admin);
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM public.payments WHERE transaction_reference = 'DEMO-BANK-002') THEN
