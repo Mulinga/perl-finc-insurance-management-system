@@ -787,6 +787,7 @@ export default function MotorQuoteCalculator() {
     const { error: insertError } = await supabase.from('quotations').insert({
       quotation_number: quotationNumber,
       client_id: clientId,
+      vehicle_registration: registration.trim().toUpperCase().replace(/\s+/g, ' ') || null,
       status: 'draft',
       quotation_date: new Date().toISOString().slice(0, 10),
       quoted_total: Math.min(...clientReady.map((result) => result.total + (cover === 'Comprehensive'
