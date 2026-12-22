@@ -45,3 +45,5 @@
   .main-area{padding-bottom:78px}
   .search-box{max-width:none}
 }
+
+.nav-item .ico{width:19px;height:19px;color:#9db8ab}.nav-item:hover .ico,.nav-item.active .ico{color:#b6d18b}.nav-item{gap:13px}
