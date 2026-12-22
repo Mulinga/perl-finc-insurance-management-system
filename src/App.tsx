@@ -368,10 +368,12 @@ function App() {
       </div>
     </main>
     <nav className="bottom-nav" aria-label="Main">
+      <button className={'bn-desk '+(section==='Overview'?'active':'')} onClick={()=>go('Overview')}><Icon name="home"/><span>Home</span></button>
       <button className={section==='Quotations'?'active':''} onClick={()=>go('Quotations')}><Icon name="quote"/><span>Quotes</span></button>
       <button className={section==='Policies'?'active':''} onClick={()=>go('Policies')}><Icon name="policy"/><span>Policies</span></button>
       <button className={section==='Cover Check'?'active':''} onClick={()=>go('Cover Check')}><Icon name="cover"/><span>Cover Check</span></button>
-      <button className={menuOpen?'active':''} onClick={()=>setMenuOpen(v=>!v)}><Icon name="menu"/><span>Menu</span></button>
+      <button className={'bn-desk '+(section==='Payments'?'active':'')} onClick={()=>go('Payments')}><Icon name="payment"/><span>Payments</span></button>
+      <button className={'bn-mobile '+(menuOpen?'active':'')} onClick={()=>setMenuOpen(v=>!v)}><Icon name="menu"/><span>Menu</span></button>
     </nav>
     {menuOpen&&<div className="drawer-scrim" onClick={()=>setMenuOpen(false)} />}
   </div>;
