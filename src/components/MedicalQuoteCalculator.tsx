@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import * as XLSX from 'xlsx';
 import medicalPricingUrl from '../data/Perl-Finc-Medical-Pricing.xlsx?url';
 import { jsPDF } from 'jspdf';
+import QuickClientForm from './QuickClientForm';
 
 type Rate = {
   Insurer: string; Product: string; Plan: string; Benefit: string;
@@ -307,6 +308,7 @@ async function createMedicalPdf(
 export default function MedicalQuoteCalculator() {
   const [rates,setRates] = useState<Rate[]>([]);
   const [clients,setClients] = useState<Array<{id:string;name:string;phone:string;email?:string|null}>>([]);
+  const [showNewClient,setShowNewClient] = useState(false);
   const [loading,setLoading] = useState(true);
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
@@ -399,9 +401,12 @@ export default function MedicalQuoteCalculator() {
       {error&&<p className="alert error">{error}</p>}{notice&&<p className="alert success">{notice}</p>}
       <div className="form-grid">
         <label className="wide">Client *
-          <select value={clientId} onChange={e=>setClientId(e.target.value)}><option value="">Select a client</option>
-            {clients.map(c=><option key={c.id} value={c.id}>{c.name} — {c.phone}</option>)}</select>
+          <select value={clientId} onChange={e=>{ if(e.target.value==='__new__'){setShowNewClient(true);setClientId('');} else {setClientId(e.target.value);setShowNewClient(false);} }}><option value="">Select a client</option>
+            {clients.map(c=><option key={c.id} value={c.id}>{c.name} — {c.phone}</option>)}<option value="__new__">＋ Add a new client…</option></select>
         </label>
+        {showNewClient&&<QuickClientForm onCancel={()=>setShowNewClient(false)} onCreated={c=>{
+          const name=c.client_type==='corporate'?(c.company_name||'Corporate client'):[c.first_name,c.last_name].filter(Boolean).join(' ');
+          setClients(cur=>[{id:c.id,name,phone:c.phone,email:c.email},...cur]);setClientId(c.id);setShowNewClient(false);}}/>}
         <label>Principal age *<input type="number" min="1" max="120" value={principalAge} onChange={e=>setPrincipalAge(e.target.value)}/></label>
         <label>Include spouse
           <select value={includeSpouse?'yes':'no'} onChange={e=>setIncludeSpouse(e.target.value==='yes')}>

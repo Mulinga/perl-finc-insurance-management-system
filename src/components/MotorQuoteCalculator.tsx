@@ -6,6 +6,7 @@ import {
   type PricingRow,
 } from '../lib/pricingWorkbooks';
 import { supabase } from '../lib/supabase';
+import QuickClientForm from './QuickClientForm';
 
 type Client = {
   id: string;
@@ -565,6 +566,7 @@ export default function MotorQuoteCalculator() {
   const [addOnRows, setAddOnRows] = useState<PricingRow[]>([]);
 
   const [clientId, setClientId] = useState('');
+  const [showNewClient, setShowNewClient] = useState(false);
   const [cover, setCover] = useState('Comprehensive');
   const [vehicleClass, setVehicleClass] = useState('Private car');
   const [fleet, setFleet] = useState('Single');
@@ -785,6 +787,7 @@ export default function MotorQuoteCalculator() {
     const { error: insertError } = await supabase.from('quotations').insert({
       quotation_number: quotationNumber,
       client_id: clientId,
+      vehicle_registration: registration.trim().toUpperCase().replace(/\s+/g, ' ') || null,
       status: 'draft',
       quotation_date: new Date().toISOString().slice(0, 10),
       quoted_total: Math.min(...clientReady.map((result) => result.total + (cover === 'Comprehensive'
@@ -846,7 +849,10 @@ export default function MotorQuoteCalculator() {
               Client *
               <select
                 value={clientId}
-                onChange={(event) => setClientId(event.target.value)}
+                onChange={(event) => {
+                  if (event.target.value === '__new__') { setShowNewClient(true); setClientId(''); }
+                  else { setClientId(event.target.value); setShowNewClient(false); }
+                }}
                 required
               >
                 <option value="">Select a client</option>
@@ -855,8 +861,19 @@ export default function MotorQuoteCalculator() {
                     {getClientName(client)} — {client.phone}
                   </option>
                 ))}
+              <option value="__new__">＋ Add a new client…</option>
               </select>
             </label>
+          {showNewClient && (
+            <QuickClientForm
+              onCancel={() => setShowNewClient(false)}
+              onCreated={(c) => {
+                setClients((cur) => [c, ...cur]);
+                setClientId(c.id);
+                setShowNewClient(false);
+              }}
+            />
+          )}
 
             <label>
               Cover type
