@@ -46,9 +46,9 @@ jobs:
           STAGING_KEY: ${{ secrets.STAGING_VITE_SUPABASE_PUBLISHABLE_KEY }}
         run: |
           if [ "$IS_PROD" = "true" ]; then
-            TARGET=production; URL="$PROD_URL"; KEY="$PROD_KEY"
+            TARGET=production; URL="$PROD_URL"; KEY="$PROD_KEY"; STK=false
           else
-            TARGET=staging; URL="$STAGING_URL"; KEY="$STAGING_KEY"
+            TARGET=staging; URL="$STAGING_URL"; KEY="$STAGING_KEY"; STK=true
           fi
           if [ -z "$URL" ] || [ -z "$KEY" ]; then
             echo "::error::Missing Supabase secrets for $TARGET"
@@ -57,6 +57,8 @@ jobs:
           echo "Building against the $TARGET Supabase project"
           echo "VITE_SUPABASE_URL=$URL" >> "$GITHUB_ENV"
           echo "VITE_SUPABASE_PUBLISHABLE_KEY=$KEY" >> "$GITHUB_ENV"
+          # STK Push stays hidden in production until a Till/Paybill and live Daraja credentials exist
+          echo "VITE_ENABLE_STK=$STK" >> "$GITHUB_ENV"
 
       - name: Build application
         run: npm run build
