@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | First draft, 28 December 2026 |
-| Code described | Commit `560ac17` (`staging`), merged to `main` as `87d9833` |
+| Code described | `staging` and `main` as released on 28 December 2026 |
 | Checked against | Repository, plus the live production and staging Supabase projects |
 
 This document describes the system **as built**. The [SRS](SRS.md) and [project plan](PROJECT_PLAN.md) describe what was intended. Where they differ, section 10 lists the gap.
@@ -38,7 +38,7 @@ There is no separate application server. Access control is enforced by the datab
 
 ## 3. Production and staging
 
-Both environments run the same code. The differences are configuration and data.
+Both environments are built from the same application code once a release has been merged from `staging` to `main`. The lasting differences are configuration and data.
 
 | | Staging | Production |
 |---|---|---|
@@ -56,6 +56,24 @@ Both environments run the same code. The differences are configuration and data.
 - **Production only:** a `connection_test` table and an `rls_auto_enable()` function, both created by hand. The app does not use either.
 - **Production still holds demonstration data:** all 3 clients, both policies and 3 of the 4 quotations are demo records. Clear these before real client records go in.
 - **Migration histories differ:** see section 8 before running any migration command against production.
+
+### Branches
+
+| Branch | Purpose | State on 28 December 2026 |
+|---|---|---|
+| `staging` | Deploys to the demo site | Receives every change first |
+| `main` | Deploys to the live site | Receives releases from `staging` |
+| `jesy/integrations` | M-Pesa integration work | Fully merged into `main` |
+| `fix/login-password-recovery` | Password reset and sign-in errors | One commit not merged; password reset is already in the app |
+
+GitHub can show `staging` and `main` as "ahead" and "behind" each other even when their files are the same. Each release adds a merge commit to `main` that `staging` does not have. To see real differences, compare the files:
+
+```bash
+git fetch origin
+git diff --stat origin/staging origin/main
+```
+
+No output means the two branches contain the same files.
 
 ## 4. Application screens
 
