@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from './context/AuthContext';
 import { supabase } from './lib/supabase';
 import { recordMpesaPayment, startPayment, checkPayment, ApiError, getEmailLog } from './lib/api';
@@ -6,6 +6,9 @@ import MotorQuoteCalculator from './components/MotorQuoteCalculator';
 import MedicalQuoteCalculator from './components/MedicalQuoteCalculator';
 import QuickClientForm from './components/QuickClientForm';
 import './App.css';
+
+const DocumentationPage = lazy(() => import('./components/DocumentationPage'));
+const isDocumentationUrl = () => window.location.pathname.replace(/\/+$/, '') === '/documentation';
 
 type Section = 'Overview' | 'Clients' | 'Quotations' | 'Policies' | 'Cover Check' | 'Payments' | 'Renewals' | 'Insurers' | 'Products';
 type Client = {
@@ -322,6 +325,9 @@ function App() {
   if (!profile) return <main className="center-screen"><section className="login-panel"><h2>Profile unavailable</h2><p className="muted">Your account is authenticated but its staff profile could not be loaded.</p><button className="btn primary" onClick={logout}>Sign out</button></section></main>;
   if (!profile.is_active) return <main className="center-screen"><section className="login-panel"><h2>Account disabled</h2><p className="muted">Please contact your administrator.</p><button className="btn primary" onClick={logout}>Sign out</button></section></main>;
 
+  // Placed after the sign-in checks: visitors to /documentation must sign in first.
+  if (isDocumentationUrl()) return <Suspense fallback={<main className="center-screen"><div className="loader" />Loading documentation…</main>}><DocumentationPage /></Suspense>;
+
   const title = section === 'Overview' ? 'Good to see you' : section;
   const clientName = (row: any) => { const client = Array.isArray(row?.clients) ? row.clients[0] : row?.clients; return client?.company_name || [client?.first_name,client?.last_name].filter(Boolean).join(' ') || '—'; };
   const badge = (value: string) => <span className={'status status-' + value.toLowerCase().replaceAll('_','-')}>{value.replaceAll('_',' ')}</span>;
@@ -346,7 +352,7 @@ function App() {
   });
 
   return <div className="app-shell">
-    <aside className={'sidebar' + (menuOpen ? ' open' : '')}><div className="side-brand"><img src="/assets/images/perl-finc-logo.png" alt="Perl Finc" /></div><div className="side-label">WORKSPACE</div>{nav.map(item=><button key={item} className={'nav-item '+(section===item?'active':'')} onClick={()=>go(item)}><Icon name={navIcons[item]} />{item}</button>)}<div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{(profile.full_name || user.email || 'P').slice(0,1).toUpperCase()}</div><div><strong>{profile.full_name}</strong><small>{profile.role.toUpperCase()}</small></div></div><button className="nav-item signout" onClick={logout}>↪ Sign out</button></div></aside>
+    <aside className={'sidebar' + (menuOpen ? ' open' : '')}><div className="side-brand"><img src="/assets/images/perl-finc-logo.png" alt="Perl Finc" /></div><div className="side-label">WORKSPACE</div>{nav.map(item=><button key={item} className={'nav-item '+(section===item?'active':'')} onClick={()=>go(item)}><Icon name={navIcons[item]} />{item}</button>)}<div className="sidebar-bottom"><a className="nav-item" style={{textDecoration:'none'}} href="/documentation"><Icon name="quote" />Documentation</a><div className="user-chip"><div className="avatar">{(profile.full_name || user.email || 'P').slice(0,1).toUpperCase()}</div><div><strong>{profile.full_name}</strong><small>{profile.role.toUpperCase()}</small></div></div><button className="nav-item signout" onClick={logout}>↪ Sign out</button></div></aside>
     <main className="main-area"><header className="topbar"><div><span className="crumb">Perl Finc / </span><strong>{section}</strong></div><div className="top-actions"><span className="live-pill"><i /> Demo workspace</span><button className="btn outline small" onClick={()=>void loadData()}>↻ Refresh</button></div></header>
       <div className="page-content"><div className="page-heading"><div><p className="eyebrow">BROKERAGE OPERATIONS</p><h1>{title}{section==='Overview'?', '+(profile.full_name?.split(' ')[0] || 'there'):''}</h1><p className="muted">{section==='Overview'?'A clear view of your client and policy servicing activity.':'Manage your '+section.toLowerCase()+' records in one place.'}</p></div>{section==='Clients'&&<button className="btn primary" onClick={()=>setShowClientForm(v=>!v)}>＋ New client</button>}{section==='Quotations'&&<button className="btn primary" onClick={()=>setShowQuoteForm(v=>!v)}>＋ New quotation</button>}</div>
         {dataError&&<div className="alert error">{dataError}</div>}{notice&&<div className="alert success">{notice}</div>}
