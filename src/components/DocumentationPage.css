@@ -1,0 +1,32 @@
+.doc-shell{min-height:100vh;background:#f5f6f2;color:#30443a}
+.doc-top{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:14px;height:64px;padding:0 28px;background:#fff;border-bottom:1px solid #e1e8e0}
+.doc-top img{height:46px;width:auto}
+.doc-top strong{flex:1;color:#174f3e;font-size:16px}
+.doc-top a{text-decoration:none}
+.doc-body{display:grid;grid-template-columns:240px minmax(0,860px);gap:36px;justify-content:center;padding:32px 28px 60px}
+.doc-toc{position:sticky;top:96px;align-self:start;max-height:calc(100vh - 128px);overflow-y:auto;display:flex;flex-direction:column}
+.doc-toc a{padding:7px 10px;border-radius:6px;color:#4d6157;font-size:13px;line-height:1.4;text-decoration:none}
+.doc-toc a:hover{background:#e8f0e6;color:#174f3e}
+.doc-content{padding:34px 40px;background:#fff;border:1px solid #e8ece7;border-radius:12px;font-size:15px;line-height:1.65}
+.doc-content h1,.doc-content h2,.doc-content h3{color:#174f3e;line-height:1.3;scroll-margin-top:84px}
+.doc-content h1{margin:0 0 18px;font-size:27px}
+.doc-content h2{margin:42px 0 12px;padding-top:22px;border-top:1px solid #e8ece7;font-size:21px}
+.doc-content h3{margin:28px 0 8px;font-size:16px}
+.doc-content a{color:#2a7350}
+.doc-content li{margin:5px 0}
+.doc-content code{padding:2px 5px;border-radius:4px;background:#eef3ec;font-size:.88em;overflow-wrap:anywhere}
+.doc-content pre{padding:16px 18px;border-radius:8px;background:#123f34;color:#eaf3ee;overflow-x:auto;font-size:13px;line-height:1.55}
+.doc-content pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
+.doc-content blockquote{margin:18px 0;padding:4px 18px;border-radius:8px;background:#fff4df;color:#6b4d17}
+.doc-table{margin:14px 0;overflow-x:auto}
+.doc-content table{font-size:14px}
+.doc-content th{color:#53665a;font-size:13px;letter-spacing:0;text-transform:none}
+.doc-content th:empty{padding:0}
+.doc-content th,.doc-content td{padding:9px 12px;vertical-align:top;white-space:normal}
+@media(max-width:900px){
+  .doc-body{grid-template-columns:minmax(0,1fr);gap:18px;padding:18px 14px 40px}
+  .doc-toc{position:static;max-height:none;padding:10px;background:#fff;border:1px solid #e8ece7;border-radius:12px}
+  .doc-content{padding:22px 18px}
+  .doc-top{padding:0 14px}
+}
+@media print{.doc-top,.doc-toc{display:none}.doc-body{display:block;padding:0}.doc-content{border:0;padding:0}}
